@@ -1,0 +1,125 @@
+"""Scenario: a complete, serialisable description of one simulation.
+
+A scenario either *generates* its network (topology + composition, so it can be
+re-sampled for sweeps) or carries an *explicit* network edited by the user.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from typing import Any
+
+import numpy as np
+
+from .network import Network, generate_network
+from .parameters import Parameter
+from .population import Population, assign_roles
+from .roles import REGULAR, ROLES
+
+NETWORK_STREAM, DYNAMICS_STREAM = 0, 1
+MAX_STEPS = 5000  # longest run accepted by ``simulate`` (and the "steps" control)
+
+SCENARIO_PARAMETERS: dict[str, Parameter] = {
+    p.key: p
+    for p in (
+        Parameter("n_agents", "Number of agents", "int", 30, symbol="n", minimum=2, maximum=500,
+                  step=1, help="Size of the population."),
+        Parameter("self_weight", "Self-confidence", "float", 1.0, symbol="s", minimum=0.0,
+                  maximum=5.0, step=0.1,
+                  help="Unnormalised weight s of an agent's own opinion, on the same scale as trust "
+                       "weights. The effective self-weight is w_ii = s / (s + sum of the agent's "
+                       "incoming trust weights): with equal trust (weight 1 per tie), s = 2 makes the "
+                       "agent's own opinion count as much as two neighbours. An agent with no incoming "
+                       "ties gets w_ii = 1 whatever s (in learning models it still updates on its "
+                       "own signals)."),
+        Parameter("steps", "Time steps", "int", 200, symbol="T", minimum=1, maximum=MAX_STEPS,
+                  step=1, help="How many update rounds are simulated."),
+    )
+}
+
+
+def composition_parameter(role: str) -> Parameter:
+    """Population share of a role, as a sweepable parameter."""
+    return Parameter(
+        role, f"Share of {ROLES[role].label.lower()} agents", "float", 0.0,
+        minimum=0.0, maximum=1.0, step=0.01,
+        help=f"{ROLES[role].description} The share is rounded to the nearest whole agent (halves up).",
+    )
+
+
+@dataclass
+class Scenario:
+    model: str
+    model_params: dict[str, Any] = field(default_factory=dict)
+    topology: str = "small_world"
+    topology_params: dict[str, Any] = field(default_factory=dict)
+    n_agents: int = 30
+    weighting: str = "equal"
+    self_weight: float = 1.0
+    composition: dict[str, float] = field(default_factory=dict)
+    placement: dict[str, str] = field(default_factory=dict)
+    steps: int = 200
+    seed: int = 0
+    network: Network | None = None
+    roles: list[str] | None = None
+    initial_opinions: dict[int, float] = field(default_factory=dict)
+
+    @property
+    def is_explicit(self) -> bool:
+        return self.network is not None
+
+    def rng(self, stream: int) -> np.random.Generator:
+        """Independent, reproducible random stream derived from the seed."""
+        return np.random.default_rng([int(self.seed), stream])
+
+    def replace(self, **changes: Any) -> Scenario:
+        return dataclasses.replace(self, **changes)
+
+    def with_value(self, path: str, value: Any) -> Scenario:
+        """Copy with one value changed, addressed as ``section.key`` (see ``sweep``)."""
+        section, _, key = path.partition(".")
+        if section in ("model_params", "topology_params", "composition"):
+            return self.replace(**{section: {**getattr(self, section), key: value}})
+        if section == "scenario" and hasattr(self, key):
+            return self.replace(**{key: value})
+        raise KeyError(f"Cannot address scenario path '{path}'.")
+
+    def to_dict(self) -> dict[str, Any]:
+        data = dataclasses.asdict(self)
+        data["network"] = self.network.to_dict() if self.network else None
+        data["initial_opinions"] = {str(k): v for k, v in self.initial_opinions.items()}
+        return data
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> Scenario:
+        known = {f.name for f in dataclasses.fields(cls)}
+        values = {k: v for k, v in data.items() if k in known}
+        if values.get("network"):
+            values["network"] = Network.from_dict(values["network"])
+        values["initial_opinions"] = {
+            int(k): float(v) for k, v in (values.get("initial_opinions") or {}).items()
+        }
+        return cls(**values)
+
+
+def build_population(scenario: Scenario, allowed_roles: tuple[str, ...]) -> Population:
+    """Materialise the network and roles described by ``scenario``."""
+    if scenario.is_explicit:
+        network = scenario.network
+        roles = np.array(scenario.roles or [REGULAR] * network.n_agents, dtype=object)
+        if roles.size != network.n_agents:
+            raise ValueError("The role list must have one entry per agent.")
+        unsupported = set(roles) - set(allowed_roles)
+        if unsupported:
+            raise ValueError(f"Roles not supported by this model: {', '.join(sorted(unsupported))}.")
+    else:
+        rng = scenario.rng(NETWORK_STREAM)
+        network = generate_network(
+            scenario.topology, scenario.n_agents, scenario.topology_params, rng,
+            scenario.weighting, scenario.self_weight,
+        )
+        roles = assign_roles(network, scenario.composition, scenario.placement, rng, allowed_roles)
+    overrides = {i: v for i, v in scenario.initial_opinions.items() if 0 <= i < network.n_agents}
+    return Population(network=network, roles=roles, initial_opinions=overrides)

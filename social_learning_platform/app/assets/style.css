@@ -1,0 +1,104 @@
+/* Social Learning Lab — layout and component styling on top of Bootstrap (Flatly). */
+
+:root {
+  --surface: #fcfcfb;
+  --page: #f4f3f0;
+  --line: #e6e5e0;
+  --text-primary: #0b0b0b;
+  --text-secondary: #52514e;
+  --text-muted: #8d8b85;
+  --accent: #2a78d6;
+  --navbar-text: #ffffff;  /* text on the dark (Flatly primary) navbar */
+  --Dash-Fill-Interactive-Strong: #2a78d6;  /* Dash 4 component accent (sliders) */
+  --Dash-Fill-Interactive-Weak: #cde2fb;
+}
+
+body {
+  background: var(--page);
+  color: var(--text-primary);
+  font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+.app-navbar { background: var(--surface); border-bottom: 1px solid var(--line); }
+.app-navbar .navbar-brand { font-weight: 600; color: var(--navbar-text); }
+.app-navbar .nav-link.active { color: var(--accent) !important; font-weight: 600; }
+.page-container { padding: 20px 24px 40px; max-width: 1800px; }
+
+/* Typography */
+.page-title { font-size: 1.6rem; font-weight: 700; margin-bottom: 0.25rem; }
+.hero { padding: 24px 0 16px; }
+.hero-title { font-size: 2.2rem; font-weight: 700; max-width: 760px; }
+.lead { color: var(--text-secondary); font-size: 1.05rem; max-width: 900px; }
+.section-title { font-size: 1rem; font-weight: 600; margin: 24px 0 12px; }
+.small-title { font-size: 0.9rem; margin-top: 16px; }
+.eyebrow { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-muted); }
+.entry-icon { font-size: 1.6rem; color: var(--accent); margin-bottom: 8px; }
+
+/* Cards and panels */
+.card { border: 1px solid var(--line); border-radius: 10px; background: var(--surface); box-shadow: none; }
+.panel { height: 100%; }
+.panel-header { display: flex; align-items: center; justify-content: space-between;
+                padding: 12px 16px 0; }
+.panel-title { font-size: 1rem; font-weight: 600; margin: 0; }
+.panel-body { padding: 12px 16px 16px; }
+.model-card .btn { white-space: nowrap; }
+
+/* Parameter controls */
+.param-control { margin-bottom: 14px; }
+.param-label { font-size: 0.82rem; font-weight: 600; color: var(--text-primary); margin-bottom: 2px; }
+.param-symbol { font-family: "Cambria Math", "Times New Roman", serif; font-style: italic;
+                color: var(--text-muted); font-weight: 400; }
+.param-help { font-size: 0.75rem; color: var(--text-secondary); line-height: 1.35; display: block; }
+.param-slider { padding-top: 4px; padding-bottom: 4px; }
+.model-summary { font-size: 0.8rem; color: var(--text-secondary); margin: 8px 0 12px; }
+.lesson { font-size: 0.8rem; }
+.scenario-accordion .accordion-button { font-size: 0.88rem; font-weight: 600; padding: 10px 12px; }
+.scenario-accordion .accordion-body { padding: 12px; }
+.scenario-panel .panel-body { max-height: calc(100vh - 120px); overflow-y: auto; }
+.role-row { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 10px; }
+
+/* Roles and legends */
+.role-chip { display: inline-flex; align-items: center; gap: 6px; font-size: 0.8rem;
+             font-weight: 600; margin-right: 12px; color: var(--text-primary); }
+.swatch { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+.legend-row { display: flex; flex-wrap: wrap; align-items: center; min-height: 24px; margin: 6px 0; }
+.gradient-legend { display: flex; align-items: center; gap: 6px; color: var(--text-secondary); }
+.gradient { width: 140px; height: 10px; border-radius: 5px; border: 1px solid var(--line); }
+
+/* Network editor */
+.toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.toolbar .btn-group .btn, .toolbar .btn { font-size: 0.78rem; white-space: nowrap; }
+.paint-select { width: 140px; }
+.mode-hint { font-size: 0.78rem; color: var(--text-secondary); margin: 8px 0; min-height: 1.2em; }
+.graph-canvas { border: 1px solid var(--line); border-radius: 8px; background: #ffffff; }
+.view-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+            gap: 8px; margin-top: 8px; font-size: 0.82rem; }
+.layout-picker { display: flex; gap: 6px; width: 220px; }
+.playback { display: flex; align-items: center; gap: 10px; margin: 4px 0 8px; }
+.time-label { font-size: 0.78rem; color: var(--text-secondary); min-width: 110px; text-align: right;
+              font-variant-numeric: tabular-nums; }
+.inspector { border-top: 1px solid var(--line); padding-top: 10px; }
+.inspector-title { font-size: 0.82rem; font-weight: 600; margin-bottom: 6px; }
+
+/* Results */
+.result-header { margin-bottom: 8px; }
+.result-graph { height: 440px; }
+.stat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px; }
+.stat-tile { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; background: #ffffff; }
+.stat-label { font-size: 0.75rem; color: var(--text-secondary); }
+.stat-value { font-size: 1.4rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.stat-help { font-size: 0.7rem; color: var(--text-muted); line-height: 1.3; }
+.metrics-table { font-size: 0.82rem; font-variant-numeric: tabular-nums; }
+.regime-badge { font-size: 0.85rem; }
+
+/* Learn */
+.model-description { font-size: 0.95rem; line-height: 1.6; }
+.param-table table { width: 100%; font-size: 0.85rem; border-collapse: collapse; }
+.param-table th, .param-table td { border-bottom: 1px solid var(--line); padding: 6px 8px; vertical-align: top; }
+
+@media (max-width: 576px) {
+  .page-container { padding: 12px 16px 32px; }
+  .hero-title { font-size: 1.6rem; }
+}
+.reference-list { margin: 2px 0 8px; padding-left: 1.1rem; }
+.reference-list p { margin: 0; }

@@ -1,0 +1,100 @@
+"""Component ids of the playground page (single source of truth)."""
+
+from ....core.roles import ASSIGNMENT_ORDER
+from ...state import SESSION_STORE
+
+# Scenario panel
+QUERY = "pg-query"  # ?preset= / ?model= of the page URL
+PRESET = "pg-preset"
+LESSON = "pg-lesson"
+UPLOAD = "pg-upload"
+UPLOAD_RESET = "pg-upload-reset"  # dummy output of the clientside input reset
+LOADED = "pg-loaded"
+NETWORK_SOURCE = "pg-network-source"  # settings the canvas network was built from + edited flag
+MODEL = "pg-model"
+MODEL_SUMMARY = "pg-model-summary"
+MODEL_PARAMS = "pg-model-params"
+MODEL_PARAM = "pg-model-param"
+TOPOLOGY = "pg-topology"
+TOPOLOGY_INFO = "pg-topology-info"
+TOPOLOGY_PARAMS = "pg-topology-params"
+TOPOLOGY_PARAM = "pg-topology-param"
+N_AGENTS = "pg-n-agents"
+WEIGHTING = "pg-weighting"
+SELF_WEIGHT = "pg-self-weight"
+SEED = "pg-seed"
+GENERATE = "pg-generate"
+NETWORK_MESSAGE = "pg-network-message"  # network rebuild errors and warnings
+COMPOSITION_WARNING = "pg-composition-warning"
+STEPS = "pg-steps"
+AUTO_RUN = "pg-auto-run"
+RUN = "pg-run"
+
+SHARE = {role: f"pg-share-{role}" for role in ASSIGNMENT_ORDER}
+PLACE = {role: f"pg-place-{role}" for role in ASSIGNMENT_ORDER}
+ROLE_ROW = {role: f"pg-role-row-{role}" for role in ASSIGNMENT_ORDER}
+ROLE_PARAMS = {role: f"pg-role-params-{role}" for role in ASSIGNMENT_ORDER}
+NETWORK_MODEL_PARAMS = "pg-network-model-params"
+AGENT_MODEL_PARAMS = "pg-agent-model-params"
+
+# Network editor
+GRAPH = "pg-graph"
+MODE = "pg-mode"
+MODE_HINT = "pg-mode-hint"
+PAINT_ROLE = "pg-paint-role"
+PAINT_WRAP = "pg-paint-wrap"
+TWO_WAY = "pg-two-way"
+ADD_NODE = "pg-add-node"
+LAYOUT = "pg-layout"
+RELAYOUT = "pg-relayout"
+PENDING = "pg-pending"
+VERSION = "pg-version"
+NETWORK_INFO = "pg-network-info"
+COLOR_BY = "pg-color-by"
+LEGEND = "pg-legend"
+
+# Inspector
+SELECTION = "pg-selection"
+INSPECTOR_EMPTY = "pg-insp-empty"
+NODE_PANEL = "pg-insp-node"
+NODE_TITLE = "pg-insp-node-title"
+NODE_ROLE = "pg-insp-role"
+NODE_SELF = "pg-insp-self"
+NODE_SELF_SHARE = "pg-insp-self-share"
+NODE_INITIAL = "pg-insp-initial"
+NODE_INITIAL_WRAP = "pg-insp-initial-wrap"
+NODE_INITIAL_LABEL = "pg-insp-initial-label"
+NODE_INFO = "pg-insp-node-info"
+EDGE_PANEL = "pg-insp-edge"
+EDGE_TITLE = "pg-insp-edge-title"
+EDGE_WEIGHT = "pg-insp-weight"
+EDGE_SHARE = "pg-insp-share"
+APPLY = "pg-insp-apply"
+DELETE = "pg-insp-delete"
+REVERSE = "pg-insp-reverse"
+ACTIONS = "pg-insp-actions"
+INSPECTOR_MESSAGE = "pg-insp-message"  # errors of Apply / Delete / Reverse
+
+# Playback and results
+PLAY = "pg-play"
+TICK = "pg-tick"
+FRAME = "pg-frame"
+TIME_LABEL = "pg-time-label"
+RESULT = "pg-result"
+STATUS = "pg-status"
+SHOW_AGENTS = "pg-show-agents"
+RESULT_TABS = "pg-result-tabs"
+TRAJECTORIES = "pg-trajectories"
+DISTRIBUTION = "pg-distribution"
+METRICS = "pg-metrics"
+THEORY = "pg-theory"
+THEORY_VIEW = "pg-theory-view"  # created inside the Theory tab by show_theory
+THEORY_GRAPH = "pg-theory-graph"
+RESULT_HEADER = "pg-result-header"
+DOWNLOAD_SCENARIO = "pg-download-scenario"
+DOWNLOAD_HISTORY = "pg-download-history"
+SCENARIO_FILE = "pg-scenario-file"
+HISTORY_FILE = "pg-history-file"
+
+# Session-wide store defined in the app shell (also read by the sweep page)
+SESSION = SESSION_STORE

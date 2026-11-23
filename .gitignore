@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+.venv/
+uv.lock
+.DS_Store
+
+# GIFs and other outputs produced by the app
+streamlit/generated/
