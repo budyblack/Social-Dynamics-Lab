@@ -7,7 +7,7 @@ influence matrix ``W`` this is entry ``W[v, u]``.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -15,6 +15,7 @@ import networkx as nx
 import numpy as np
 
 from .parameters import Parameter, resolve
+from .randomness import TOPOLOGY, TRUST, Streams
 from .registry import Registry
 
 Edge = tuple[int, int, float]
@@ -314,20 +315,33 @@ for _topology in (
     TOPOLOGIES.register(_topology)
 
 
+def trust_weights(
+    ties: Sequence[tuple[int, int]], n_agents: int, weighting: str, streams: Streams,
+) -> np.ndarray:
+    """Weight of each tie ``(u, v)``; heterogeneous weights are drawn per ordered pair of agents."""
+    if weighting not in WEIGHTINGS:
+        raise ValueError(f"Unknown weighting '{weighting}'.")
+    if weighting == "equal" or not len(ties):
+        return np.ones(len(ties))
+    pair_weights = streams.get(TRUST).uniform(0.1, 1.0, (n_agents, n_agents))
+    sources, targets = np.asarray(ties, dtype=int).reshape(-1, 2).T
+    return pair_weights[sources, targets]
+
+
 def generate_network(
     topology: str,
     n_agents: int,
     params: Mapping[str, Any] | None,
-    rng: np.random.Generator,
+    streams: Streams,
     weighting: str = "equal",
     self_weight: float = 1.0,
 ) -> Network:
-    """Sample a network from a registered topology."""
+    """Sample a network from a registered topology; ties and weights use separate streams."""
     if weighting not in WEIGHTINGS:
         raise ValueError(f"Unknown weighting '{weighting}'.")
-    graph = TOPOLOGIES.get(topology).build_graph(int(n_agents), params or {}, rng)
+    graph = TOPOLOGIES.get(topology).build_graph(int(n_agents), params or {}, streams.get(TOPOLOGY))
     edges = sorted(graph.edges())
-    weights = np.ones(len(edges)) if weighting == "equal" else rng.uniform(0.1, 1.0, len(edges))
+    weights = trust_weights(edges, int(n_agents), weighting, streams)
     return Network(
         n_agents=int(n_agents),
         edges=[(int(u), int(v), float(w)) for (u, v), w in zip(edges, weights)],

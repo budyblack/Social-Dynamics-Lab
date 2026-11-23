@@ -11,7 +11,7 @@ import numpy as np
 from .models import OpinionModel, create_model
 from .population import Population
 from .roles import STUBBORN
-from .scenario import DYNAMICS_STREAM, MAX_STEPS, Scenario, build_population
+from .scenario import MAX_STEPS, Scenario, build_population
 
 MAX_FRAMES = 500
 
@@ -86,7 +86,7 @@ def simulate(scenario: Scenario, max_frames: int = MAX_FRAMES) -> SimulationResu
         raise ValueError(f"The number of steps must be between 1 and {MAX_STEPS}.")
     model = create_model(scenario.model, scenario.model_params)
     population = build_population(scenario, model.roles)
-    state = model.setup(population, scenario.rng(DYNAMICS_STREAM))
+    state = model.setup(population, scenario.streams)
 
     # Observable at every step (O(T·n) floats, freed after the summaries are computed).
     observed = np.empty((steps + 1, population.n_agents))

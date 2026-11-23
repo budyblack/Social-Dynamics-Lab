@@ -18,6 +18,11 @@ def icon(name: str, className: str = "") -> html.I:
     return html.I(className=f"bi bi-{name} {className}".strip())
 
 
+def compact_alert(message: Any, color: str = "danger") -> dbc.Alert:
+    """Small alert without bottom margin, for messages under controls."""
+    return dbc.Alert(message, color=color, className="small py-2 mb-0")
+
+
 def panel(title: str, body: Any, icon_name: str = "", className: str = "") -> dbc.Card:
     """Titled card used for the main areas of every page."""
     header = html.Div(

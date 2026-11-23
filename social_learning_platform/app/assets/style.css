@@ -66,6 +66,15 @@ body {
 .gradient { width: 140px; height: 10px; border-radius: 5px; border: 1px solid var(--line); }
 
 /* Network editor */
+/* Status of the canvas against the Scenario settings, above the network editor */
+/* Network panel: labelled groups (settings, edit and view, playback, inspector) */
+.net-group + .net-group { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 10px; }
+.net-group-label { font-size: 0.7rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em;
+                   color: var(--text-muted); margin-bottom: 6px; }
+.network-status-text .alert { margin-bottom: 0; }
+.network-status-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.network-status-actions:not(:has(> span:not([hidden]))) { display: none; }
+.network-status-actions .btn { font-size: 0.78rem; white-space: nowrap; }
 .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .toolbar .btn-group .btn, .toolbar .btn { font-size: 0.78rem; white-space: nowrap; }
 .paint-select { width: 140px; }
@@ -77,8 +86,6 @@ body {
 .playback { display: flex; align-items: center; gap: 10px; margin: 4px 0 8px; }
 .time-label { font-size: 0.78rem; color: var(--text-secondary); min-width: 110px; text-align: right;
               font-variant-numeric: tabular-nums; }
-.inspector { border-top: 1px solid var(--line); padding-top: 10px; }
-.inspector-title { font-size: 0.82rem; font-weight: 600; margin-bottom: 6px; }
 
 /* Results */
 .result-header { margin-bottom: 8px; }

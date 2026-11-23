@@ -16,9 +16,9 @@ import numpy as np
 from .network import Network, generate_network
 from .parameters import Parameter
 from .population import Population, assign_roles
+from .randomness import Streams
 from .roles import REGULAR, ROLES
 
-NETWORK_STREAM, DYNAMICS_STREAM = 0, 1
 MAX_STEPS = 5000  # longest run accepted by ``simulate`` (and the "steps" control)
 
 SCENARIO_PARAMETERS: dict[str, Parameter] = {
@@ -70,9 +70,10 @@ class Scenario:
     def is_explicit(self) -> bool:
         return self.network is not None
 
-    def rng(self, stream: int) -> np.random.Generator:
-        """Independent, reproducible random stream derived from the seed."""
-        return np.random.default_rng([int(self.seed), stream])
+    @property
+    def streams(self) -> Streams:
+        """Named random streams of this run."""
+        return Streams(self.seed)
 
     def replace(self, **changes: Any) -> Scenario:
         return dataclasses.replace(self, **changes)
@@ -115,11 +116,11 @@ def build_population(scenario: Scenario, allowed_roles: tuple[str, ...]) -> Popu
         if unsupported:
             raise ValueError(f"Roles not supported by this model: {', '.join(sorted(unsupported))}.")
     else:
-        rng = scenario.rng(NETWORK_STREAM)
+        streams = scenario.streams
         network = generate_network(
-            scenario.topology, scenario.n_agents, scenario.topology_params, rng,
+            scenario.topology, scenario.n_agents, scenario.topology_params, streams,
             scenario.weighting, scenario.self_weight,
         )
-        roles = assign_roles(network, scenario.composition, scenario.placement, rng, allowed_roles)
+        roles = assign_roles(network, scenario.composition, scenario.placement, streams, allowed_roles)
     overrides = {i: v for i, v in scenario.initial_opinions.items() if 0 <= i < network.n_agents}
     return Population(network=network, roles=roles, initial_opinions=overrides)

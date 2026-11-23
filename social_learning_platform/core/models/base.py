@@ -16,6 +16,7 @@ import numpy as np
 
 from ..parameters import Parameter, resolve
 from ..population import Population
+from ..randomness import DYNAMICS, Streams
 from ..registry import Registry
 from ..roles import REGULAR, STUBBORN
 
@@ -58,10 +59,15 @@ class OpinionModel(ABC):
     def validate(self) -> None:
         """Raise ``ValueError`` on inconsistent parameter combinations."""
 
-    def setup(self, population: Population, rng: np.random.Generator) -> np.ndarray:
-        """Bind the model to a population and return the initial state."""
+    def setup(self, population: Population, streams: Streams) -> np.ndarray:
+        """Bind the model to a population and return the initial state.
+
+        ``self.rng`` draws in-run events (a fixed number of values per step); one-off draws
+        use their own stream from ``self.streams``.
+        """
         self.population = population
-        self.rng = rng
+        self.streams = streams
+        self.rng = streams.get(DYNAMICS)
         self.weights = population.influence_matrix()
         self.stubborn = population.mask(STUBBORN)
         self.prepare()

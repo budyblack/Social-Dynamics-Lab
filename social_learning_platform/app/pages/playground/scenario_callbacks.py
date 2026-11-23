@@ -138,13 +138,74 @@ GENERATOR_STATE = dict(
     shares=[State(ids.SHARE[r], "value") for r in ASSIGNMENT_ORDER],
     places=[State(ids.PLACE[r], "value") for r in ASSIGNMENT_ORDER],
 )
+# The same settings as inputs (the parameter ids are not values the user changes).
+SETTING_INPUTS = {
+    key: ([Input(s.component_id, s.component_property) for s in state] if isinstance(state, list)
+          else Input(state.component_id, state.component_property))
+    for key, state in GENERATOR_STATE.items() if key != "topology_ids"
+}
 
 
 def _payload(scenario: dict, positions: dict | None = None, lesson: tuple[str, str] | None = None,
-             edited: bool | None = None) -> dict:
-    """What the editor loads. ``edited``: whether the network was edited by hand (None: unknown)."""
+             edited: bool | None = None, preset: str | None = ids.CUSTOM) -> dict:
+    """What the editor loads.
+
+    ``edited``: whether the network was edited by hand (None: unknown). ``preset``: value of
+    the guided-example select, a preset key (the scenario is that example), ``None`` (the
+    default scenario, no example chosen) or ``ids.CUSTOM``.
+    """
     return {"scenario": scenario, "positions": positions, "lesson": lesson, "edited": edited,
-            "nonce": uuid.uuid4().hex}
+            "preset": preset, "nonce": uuid.uuid4().hex}
+
+
+def scenario_key(scenario: Scenario, edited: bool | None) -> dict[str, Any]:
+    """Everything the user can change about a scenario, in canonical form.
+
+    Two scenarios with equal keys look the same in the editor (node positions aside).
+    Raises ``ValueError`` or ``TypeError`` if a parameter value is invalid.
+    """
+    return {
+        "model": scenario.model,
+        "model_params": resolve(MODELS.get(scenario.model).parameters, scenario.model_params),
+        "network": network_signature(scenario),
+        "steps": int(scenario.steps),
+        "edited": edited is not False,  # unknown counts as edited
+    }
+
+
+def matches(scenario: Scenario, edited: bool | None, example: Scenario) -> bool:
+    """Whether ``scenario`` (network ``edited`` by hand or not) is still the generated ``example``."""
+    try:
+        return scenario_key(scenario, edited) == scenario_key(example, False)
+    except (ValueError, TypeError):
+        return False  # an invalid value is a change too
+
+
+def _example(key: str | None) -> Scenario:
+    """Scenario of the guided example ``key``; the default scenario when ``key`` is None."""
+    return PRESETS.get(key or DEFAULT_PRESET).scenario
+
+
+def _lesson(key: str | None) -> tuple[str, str] | None:
+    """Title and text shown for the select value ``key`` (none without an example)."""
+    if key in (None, ids.CUSTOM):
+        return None
+    chosen = PRESETS.get(key)
+    return chosen.title, chosen.lesson
+
+
+def _preset_payload(key: str | None) -> dict:
+    return _payload(_example(key).to_dict(), lesson=_lesson(key), preset=key)
+
+
+def _session_payload(session: dict) -> dict:
+    """The last scenario of this session, labelled with its example only if it still matches it."""
+    edited, key = session.get("network_edited"), session.get("preset")
+    if (key is not None and key not in PRESETS) or not matches(
+            Scenario.from_dict(session["scenario"]), edited, _example(key)):
+        key = ids.CUSTOM
+    return _payload(session["scenario"], session.get("positions"), lesson=_lesson(key),
+                    edited=edited, preset=key)
 
 
 def parse_positions(positions: Any, n_agents: int) -> dict[str, list[float]] | None:
@@ -288,12 +349,14 @@ SCENARIO_OUTPUTS = ("loaded", "model", "topology", "n_agents", "weighting", "sel
 def load_scenario(preset, upload, query, session, filename):
     """Fill every scenario control from a preset, an uploaded file or the last session.
 
-    The preset select and the upload box are reset after each load, so the same
-    preset (or file) can be chosen again to start over.
+    The select keeps showing the loaded example until ``mark_custom`` switches it to
+    Custom; picking the example again from there starts over. Without an example (the
+    default scenario on a first visit) no lesson is shown. The upload box is reset after
+    each load so the same file can be dropped again.
     """
     trigger = ctx.triggered_id
-    if (trigger == ids.UPLOAD and not upload) or (trigger == ids.PRESET and not preset):
-        raise PreventUpdate  # our own reset of the select / upload box
+    if (trigger == ids.UPLOAD and not upload) or (trigger == ids.PRESET and preset in (None, ids.CUSTOM)):
+        raise PreventUpdate  # our own reset of the upload box, or the switch to Custom
     try:
         if trigger == ids.UPLOAD:
             payload = decode_upload(upload, filename)
@@ -302,17 +365,16 @@ def load_scenario(preset, upload, query, session, filename):
             if key is None and (query or {}).get("model"):
                 raise PreventUpdate
             if key is None and session and trigger is None:
-                payload = _payload(session["scenario"], session.get("positions"),
-                                   edited=session.get("network_edited"))
+                payload = _session_payload(session)
             else:
-                chosen = PRESETS.get(key or DEFAULT_PRESET)
-                payload = _payload(chosen.scenario.to_dict(), lesson=(chosen.title, chosen.lesson))
+                payload = _preset_payload(key)
         scenario = Scenario.from_dict(payload["scenario"])
     except UPLOAD_ERRORS as error:
         return {**{k: no_update for k in SCENARIO_OUTPUTS},
                 "shares": [no_update] * len(ASSIGNMENT_ORDER), "places": [no_update] * len(ASSIGNMENT_ORDER),
                 "lesson": [html.Strong("Could not load this file. "), str(error)],
-                "lesson_open": True, "lesson_color": "danger", "preset_value": None, "upload_contents": None}
+                "lesson_open": True, "lesson_color": "danger", "preset_value": no_update,
+                "upload_contents": None}
 
     lesson = payload["lesson"]
     return dict(
@@ -329,9 +391,50 @@ def load_scenario(preset, upload, query, session, filename):
         lesson=[html.Strong(lesson[0]), html.Div(lesson[1]) if lesson[1] else None] if lesson else None,
         lesson_open=bool(lesson),
         lesson_color="info",
-        preset_value=None,
+        preset_value=payload["preset"],
         upload_contents=None,
     )
+
+
+@callback(
+    output=dict(preset=Output(ids.PRESET, "value", allow_duplicate=True),
+                lesson_open=Output(ids.LESSON, "is_open", allow_duplicate=True)),
+    inputs=dict(
+        model_panel=Input(ids.MODEL_PANEL_FOR, "data"),
+        topology_panel=Input(ids.TOPOLOGY_PANEL_FOR, "data"),
+        source=Input(ids.NETWORK_SOURCE, "data"),
+        model=Input(ids.MODEL, "value"),
+        model_values=Input({"type": ids.MODEL_PARAM, "key": ALL}, "value"),
+        steps=Input(ids.STEPS, "value"),
+        **SETTING_INPUTS,
+    ),
+    state=dict(
+        model_ids=State({"type": ids.MODEL_PARAM, "key": ALL}, "id"),
+        topology_ids=GENERATOR_STATE["topology_ids"],
+        loaded=State(ids.LOADED, "data"),
+        shown=State(ids.PRESET, "value"),
+    ),
+    prevent_initial_call=True,
+)
+def mark_custom(model_panel, topology_panel, source, loaded, shown, **controls):
+    """Switch the guided-example select to Custom (and hide the lesson) once the user changes
+    any setting or edits the network. It stays Custom until an example is picked again."""
+    loaded, source = loaded or {}, source or {}
+    nonce = loaded.get("nonce")
+    if nonce is None or shown == ids.CUSTOM or loaded.get("preset") == ids.CUSTOM:
+        raise PreventUpdate
+    # Right after a load, controls change before the parameter panels and the canvas follow;
+    # wait until all of them belong to this load, or the transition would count as a change.
+    if not model_panel == topology_panel == source.get("loaded") == nonce:
+        raise PreventUpdate
+    try:
+        current = generator_scenario(controls)
+    except (ValueError, TypeError):
+        current = None  # an invalid value is a change too
+    if current is not None and matches(current, source.get("edited"),
+                                       Scenario.from_dict(loaded["scenario"])):
+        raise PreventUpdate
+    return dict(preset=ids.CUSTOM, lesson_open=False)
 
 
 def _loaded_values(loaded: dict | None, field: str, match_field: str, match_value: str) -> dict:
@@ -352,6 +455,7 @@ def _loaded_values(loaded: dict | None, field: str, match_field: str, match_valu
         paint_value=Output(ids.PAINT_ROLE, "value"),
         node_roles=Output(ids.NODE_ROLE, "options"),
         initial_label=Output(ids.NODE_INITIAL_LABEL, "children"),
+        panel_for=Output(ids.MODEL_PANEL_FOR, "data"),
     ),
     inputs=dict(model=Input(ids.MODEL, "value"), loaded=Input(ids.LOADED, "data")),
     state=dict(paint_role=State(ids.PAINT_ROLE, "value")),
@@ -379,6 +483,7 @@ def render_model_panel(model, loaded, paint_role):
         paint_value=paint_role if paint_role in spec.roles else REGULAR,
         node_roles=options,
         initial_label=INITIAL_LABELS[spec.observable_kind],
+        panel_for=(loaded or {}).get("nonce"),
     )
 
 
@@ -386,6 +491,7 @@ def render_model_panel(model, loaded, paint_role):
     Output(ids.TOPOLOGY_PARAMS, "children"),
     Output(ids.TOPOLOGY_INFO, "children"),
     Output(ids.LAYOUT, "value"),
+    Output(ids.TOPOLOGY_PANEL_FOR, "data"),
     Input(ids.TOPOLOGY, "value"),
     Input(ids.LOADED, "data"),
 )
@@ -393,7 +499,8 @@ def render_topology_panel(topology, loaded):
     spec = TOPOLOGIES.get(topology)
     values = _loaded_values(loaded, "topology_params", "topology", topology)
     info = [html.Div(spec.description), reference_markdown(spec.reference)]
-    return parameter_panel(spec.parameters, values, ids.TOPOLOGY_PARAM), info, spec.layout
+    return (parameter_panel(spec.parameters, values, ids.TOPOLOGY_PARAM), info, spec.layout,
+            (loaded or {}).get("nonce"))
 
 
 @callback(

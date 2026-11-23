@@ -7,6 +7,7 @@ from typing import ClassVar
 import numpy as np
 
 from ..parameters import Parameter
+from ..randomness import INITIAL
 from ..roles import STUBBORN
 from .base import MODELS, Family, OpinionModel
 
@@ -17,10 +18,7 @@ FAMILY = Family(
         "Each agent holds one opinion, a number in [0, 1]. Agents only exchange opinions: every "
         "update uses the current opinions of the agent and of those it listens to (and, in "
         "Friedkin–Johnsen, the agent's own initial opinion). No new information reaches the "
-        "agents after t = 0. In the versions implemented here there is no true state of the "
-        "world; when one is assumed, as in Golub & Jackson's (2010) reading of DeGroot's model, "
-        "each agent's initial opinion is the only signal it ever receives (Jadbabaie et al. 2012, "
-        "related literature)."
+        "agents after t = 0, and there is no true state of the world to learn."
     ),
     private_signals=False,
 )
@@ -63,19 +61,22 @@ class ScalarOpinionModel(OpinionModel):
     parameters: ClassVar[tuple[Parameter, ...]] = SCALAR_PARAMETERS
 
     def initial_state(self) -> np.ndarray:
+        # One stream per ingredient (noise, camp, uniform), one value per agent.
         n = self.population.n_agents
         kind = self.params["initial"]
+        if kind in ("two_camps", "split", "centrist"):
+            noise = self.streams.get(INITIAL, "noise").standard_normal(n)
         if kind == "two_camps":
-            centres = np.where(self.rng.random(n) < 0.5, 0.25, 0.75)
-            opinions = self.rng.normal(centres, CAMP_NOISE)
+            centres = np.where(self.streams.get(INITIAL, "camp").random(n) < 0.5, 0.25, 0.75)
+            opinions = centres + CAMP_NOISE * noise
         elif kind == "split":
             # By index: on the "communities" topology agents 0..n//2-1 are exactly the first block.
             centres = np.where(np.arange(n) < n // 2, 0.25, 0.75)
-            opinions = self.rng.normal(centres, CAMP_NOISE)
+            opinions = centres + CAMP_NOISE * noise
         elif kind == "centrist":
-            opinions = self.rng.normal(0.5, 0.12, n)
+            opinions = 0.5 + 0.12 * noise
         else:
-            opinions = self.rng.random(n)
+            opinions = self.streams.get(INITIAL, "uniform").random(n)
         opinions = np.clip(opinions, 0.0, 1.0)
         opinions[self.stubborn] = self.params["stubborn_opinion"]
         for agent, value in self.population.initial_opinions.items():
@@ -104,39 +105,60 @@ DEFFUANT_2000 = (
 class DeGroot(ScalarOpinionModel):
     key = "degroot"
     name = "DeGroot averaging"
-    summary = "Everyone repeatedly averages the opinions of the people they trust."
+    summary = (
+        "Each agent repeatedly replaces its opinion by a weighted average of its own opinion and "
+        "the opinions of the agents it listens to."
+    )
     description = r"""
-At every step each agent replaces its opinion by a **weighted average** of the opinions
-of the agents it listens to (itself included):
+        Each agent holds an opinion $x_i$, a number between 0 and 1. At every step all agents update at
+        the same time: each replaces its opinion by a weighted average of the current opinions of
+        the agents it listens to, its own included (DeGroot 1974):
 
-$$
-x_i(t+1) = \sum_{j} w_{ij}\, x_j(t), \qquad w_{ij} \ge 0,\ \sum_j w_{ij} = 1.
-$$
+        $$
+        x_i(t+1) = \sum_{j} w_{ij}\, x_j(t), \qquad w_{ij} \ge 0,\ \sum_j w_{ij} = 1.
+        $$
 
-The weight $w_{ij}$ is the trust that agent $i$ places on agent $j$. In matrix form
-$x(t+1) = W x(t)$: *whether* and *how fast* opinions agree depends only on the network $W$;
-*where* they end up also depends on the initial opinions.
-Stubborn agents keep $x_s(t) = x_s(0)$ forever.
-"""
+        The weight $w_{ij}$ is how much agent $i$ trusts agent $j$, and it never changes. DeGroot
+        wrote the model for opinions that are probability distributions and noted that it applies
+        unchanged to numerical estimates (Sect. 7), the case used here.
+
+        If every agent gives some weight to its own opinion ($w_{ii} > 0$), opinions always
+        settle. They settle on a common value, a consensus, if and only if at least one agent
+        influences everyone else, directly or through others (Proskurnikov & Tempo 2017, Cor. 13).
+        With two-way ties this simply means that the network is connected. Without self-weights
+        opinions can oscillate forever (DeGroot 1974, Thm. 2). The consensus is a weighted average
+        $\sum_i \pi_i\, x_i(0)$ of the initial opinions, where $\pi_i$, agent $i$'s influence, depends
+        only on the network: it solves $\pi^\top W = \pi^\top$ with $\sum_i \pi_i = 1$ (DeGroot
+        1974, Thm. 3; Golub & Jackson 2010, Prop. 1). Only the agents who influence everyone (directly or indirectly)get
+        $\pi_i > 0$. The initial opinions of the others leave no trace (DeGroot 1974, Sect. 6). With
+        two-way ties and the same weight on every tie, influence is proportional to an agent's
+        number of ties (Golub & Jackson 2010, Sect. II.C), so well-connected agents count more.
+
+        **Beyond the original model.** DeGroot takes the weights as given. Here they come from a
+        network: agent $i$ listens to agent $j$ when there is a tie from $j$ to $i$. Each tie has
+        trust 1 (*Equal trust*), a random value between 0.1 and 1 (*Heterogeneous trust*), or a value ([0,1]) specified by the user. 
+        These are this platform's choices, but every matrix
+        they produce, one-way ties included, is a valid DeGroot matrix, so his results apply.
+        DeGroot does not discuss stubborn agents. A stubborn agent is the case $w_{ii} = 1$, which
+        his model allows, and Proskurnikov & Tempo (2017, Sect. 3.6) study it: if everyone listens,
+        directly or through others, to at least one stubborn agent, opinions settle (Cor. 14) at
+        values fixed by the stubborn agents' opinions. An agent with no incoming ties also keeps
+        its opinion forever ($w_{ii} = 1$).
+        """
     insights = (
-        r"Without stubborn agents, opinions reach **consensus** if (i) there is a group of "
-        r"agents who all listen to each other, directly or through others, and everyone listens "
-        r"to this group, directly or through others (with two-way ties: the network is "
-        r"connected), and (ii) agents keep some self-confidence ($s>0$). With self-confidence 0 "
-        r"opinions can oscillate forever, e.g. on a ring with an even number of agents or on a "
-        r"star (seen in this platform's simulations; see Proskurnikov & Tempo 2017 for the general "
-        r"convergence conditions).",
-        r"The consensus is a weighted average $\sum_i \pi_i\, x_i(0)$ of the initial opinions. "
-        r"The weight $\pi_i$ is agent $i$'s *influence*: the left eigenvector of $W$ "
-        r"($\pi^\top W = \pi^\top$, $\sum_i \pi_i = 1$; Golub & Jackson 2010). With two-way ties "
-        r"of equal trust it is proportional to the agent's number of ties plus its "
-        r"self-confidence, so well-connected agents weigh more.",
-        "A single stubborn agent eventually drags everyone to its opinion, provided every agent "
-        "listens to it, directly or through others; agents it does not reach are not pulled to "
-        "it. Two stubborn agents with different opinions create persistent disagreement.",
-        "Compare a *Ring* with a *Complete* network, both with equal trust: everyone has the same "
-        "number of ties, so both end at the plain average of the initial opinions, but the ring "
-        "takes much longer. With *Heterogeneous trust* the end point differs too.",
+        r"Set the self-confidence to $w_{ii} = s = 0$ on a *Ring* with an even number of agents or on a "
+        r"*Star*. These networks split into two sets of agents that only listen to each other, "
+        r"so without self-weight the two sets keep swapping opinions and never agree. "
+        r"With $s > 0$ every run reaches consensus.",
+        r"Compare *Ring* and *Complete* with equal trust and $s = 1$. Every agent has the same "
+        r"number of ties, so both end exactly at the average of the initial opinions. With 30 "
+        r"agents the complete network gets there in one step, while the ring needs about 200 "
+        r"steps to come within 0.01 of agreement. With *Heterogeneous trust* on the ring the "
+        r"consensus moves away from the average.",
+        "Add one stubborn agent: if everyone listens to it, directly or through others, all "
+        "opinions end at its opinion. With two stubborn agents holding different opinions (set "
+        "one by hand), no consensus is reached and the other agents settle between the two "
+        "(DeGroot 1974, Thm. 2; Proskurnikov & Tempo 2017, Sects. 3.6 and 6).",
     )
     references = (
         "DeGroot, M. H. (1974). Reaching a consensus. *Journal of the American Statistical "
@@ -155,43 +177,64 @@ Stubborn agents keep $x_s(t) = x_s(0)$ forever.
 class FriedkinJohnsen(ScalarOpinionModel):
     key = "friedkin_johnsen"
     name = "Friedkin–Johnsen"
-    summary = "Agents average their neighbours but stay partly anchored to their initial prejudice."
+    summary = (
+        "Agents average the opinions of those they listen to but stay partly anchored to their "
+        "initial opinion."
+    )
     description = r"""
-Each agent combines social influence with **attachment to its initial opinion**
-(its *prejudice*):
+        Friedkin & Johnsen (1990) add one ingredient to DeGroot's model: agents never fully let go
+        of where they started. At every step each agent mixes the DeGroot average with its own
+        initial opinion $x_i(0)$, often called its prejudice:
 
-$$
-x_i(t+1) = \lambda \sum_j w_{ij}\, x_j(t) + (1-\lambda)\, x_i(0).
-$$
+        $$
+        x_i(t+1) = \lambda \sum_j w_{ij}\, x_j(t) + (1-\lambda)\, x_i(0).
+        $$
 
-The susceptibility $\lambda\in[0,1]$ measures openness to influence. As in Friedkin & Johnsen's
-own account of their 1990 model (Friedkin & Johnsen 2014), it is one number shared by every agent (later work lets it differ between agents).
-$\lambda = 1$ recovers DeGroot and $\lambda = 0$ keeps everyone at its prejudice.
-Without stubborn agents and with $\lambda<1$, opinions converge to
+        The susceptibility $\lambda$ is the share of each update that comes from social influence.
+        In the 1990 paper it is a single number for the whole group (Friedkin & Johnsen 2014). With
+        $\lambda = 1$ the rule is DeGroot's, and with $\lambda = 0$ everyone is stubborn.
 
-$$
-x^\star = (1-\lambda)\,(I - \lambda W)^{-1} x(0),
-$$
+        For any $\lambda < 1$ opinions settle at
 
-which generally is **not** a consensus. Stubborn agents act like agents with $\lambda_i = 0$:
-with $\Lambda = \mathrm{diag}(\lambda_i)$ ($\lambda_i=\lambda$, or $0$ if stubborn) the limit is
+        $$
+        x^\star = (1-\lambda)\,(I - \lambda W)^{-1} x(0)
+        $$
 
-$$
-x^\star = (I - \Lambda W)^{-1}(I-\Lambda)\, x(0).
-$$
+        (Friedkin & Johnsen 1990, eq. 6). Each final opinion is a weighted average of the initial
+        opinions of the group. The weight of agent $j$ in agent $i$'s final opinion adds up every
+        chain of influence from $j$ to $i$, and longer chains count less (Friedkin & Johnsen 2014,
+        eq. 1). Disagreement does not vanish: if everyone ended at a common value $c$, the update
+        would give $c = \lambda c + (1-\lambda)\, x_i(0)$, so all agents would have had to start at $c$.
 
-This holds whenever every agent is anchored ($\lambda<1$, or stubborn) or listens, directly or through
-others, to an anchored agent (Proskurnikov & Tempo 2017, Corollary 22 of arXiv:1701.06307v2): always if $\lambda<1$;
-if $\lambda=1$, only when everyone listens, directly or through others, to a stubborn agent.
-"""
+        **Beyond the original model.** As in the DeGroot page, $W$ is built here from a network,
+        trust weights and self-confidence. The paper lets the
+        weight of the initial opinion be a separate number, here it is $1 - \lambda$, one of the
+        cases the paper considers, so opinions stay between 0 and 1. The susceptibility is the same
+        for every agent, as in 1990, and does not depend on self-confidence. Friedkin and Johnsen's
+        later work lets it differ between agents and ties it to self-confidence,
+        $1 - \lambda_i = w_{ii}$ (Proskurnikov & Tempo 2017, Sect. 6). Here stubborn agents act as agents with
+        $\lambda_i = 0$, and with $\Lambda = \mathrm{diag}(\lambda_i)$ opinions settle at
+
+        $$
+        x^\star = (I - \Lambda W)^{-1}(I-\Lambda)\, x(0)
+        $$
+
+        whenever every agent has $\lambda_i < 1$ or listens, directly or through others, to an agent
+        that does (Proskurnikov & Tempo 2017, Cor. 22). This always holds for $\lambda < 1$. For
+        $\lambda = 1$ everyone must listen, directly or through others, to a stubborn agent.
+        """
     insights = (
-        "With any susceptibility below 1, disagreement generally does not fully disappear (unless "
-        "everyone starts with the same opinion); in typical runs, the lower the susceptibility, "
-        "the larger the lasting disagreement.",
-        "Agents keep a trace of their prejudice. Those whose prejudice is far from their "
-        "neighbours' views move the most, and agents with many listeners pull the others most.",
-        "Use *Two camps, split* initial opinions on *Two communities*: each community stays "
-        "near its own camp. On a *Complete* network the same camps end up much closer together.",
+        r"Change the susceptibility on *Small world* with 30 agents and uniform initial opinions. "
+        r"The spread of opinions (standard deviation) starts near 0.29 and ends at about 0.17 for "
+        r"$\lambda = 0.5$, 0.09 for $\lambda = 0.8$ and 0.03 for $\lambda = 0.95$ (this "
+        r"platform's simulations, 20 runs). In every run, a higher $\lambda$ left less "
+        r"disagreement.",
+        r"Use *Two camps, split* initial opinions with $\lambda = 0.8$. On *Two communities*, "
+        r"where most ties stay inside each community, the two halves start about 0.49 apart and "
+        r"end 0.38 apart on average (this platform, 30 agents, 20 runs). On *Complete* with equal "
+        r"trust and $s = 1$ every agent ends at $(1-\lambda)\,x_i(0) + \lambda\,\bar{x}(0)$, "
+        r"where $\bar{x}(0)$ is the initial average, so the gap becomes exactly "
+        r"$(1 - \lambda)$ times the initial gap, about 0.10.",
     )
     references = (
         "Friedkin, N. E., & Johnsen, E. C. (1990). Social influence and opinions. "
@@ -205,9 +248,9 @@ if $\lambda=1$, only when everyone listens, directly or through others, to a stu
         Parameter(
             "susceptibility", "Susceptibility", "float", 0.8, symbol="\\lambda",
             minimum=0.0, maximum=1.0, step=0.01,
-            help="Share of each update that comes from the social average (neighbours and the "
-                 "agent's own current opinion); the rest pulls the agent back to its prejudice "
-                 "(its initial opinion). The same for every non-stubborn agent.",
+            help="Share of each update that comes from the weighted average of the current "
+                 "opinions (the agent's own and those of the agents it listens to); the rest pulls "
+                 "the agent back to its initial opinion. The same for every non-stubborn agent.",
         ),
         *SCALAR_PARAMETERS,
     )
@@ -222,7 +265,8 @@ def _epsilon(comparison: str) -> Parameter:
     return Parameter(
         "epsilon", "Confidence bound", "float", 0.2, symbol="\\varepsilon",
         minimum=0.01, maximum=1.0, step=0.01,
-        help=f"Agents are only influenced by others whose opinion differs from theirs by {comparison}.",
+        help=f"An agent is only influenced by agents it listens to whose opinion differs from its "
+             f"own by {comparison}.",
     )
 
 
@@ -230,36 +274,57 @@ def _epsilon(comparison: str) -> Parameter:
 class HegselmannKrause(ScalarOpinionModel):
     key = "hegselmann_krause"
     name = "Hegselmann–Krause (bounded confidence)"
-    summary = "Agents only average with neighbours whose opinions are close enough to theirs."
+    summary = "Agents average only the opinions that are close enough to their own."
     description = r"""
-Agents ignore opinions that are too far from their own. At every step, all at once, agent $i$
-averages over its **confidants**, the agents it listens to (itself included when its self-confidence $s>0$) whose opinion is
-within its confidence bound $\varepsilon$:
+        Hegselmann & Krause (2002) model agents who ignore opinions too far from their own. At every
+        step all agents update at once, and each takes the average of the opinions that lie within a
+        distance $\varepsilon$ of its own, the confidence bound. Here only the agents it listens to
+        count, each with its trust weight. These are its confidants:
 
-$$
-N_i(t) = \{\, j : w_{ij} > 0,\ |x_j(t) - x_i(t)| \le \varepsilon \,\},\qquad
-x_i(t+1) = \frac{\sum_{j\in N_i(t)} w_{ij}\, x_j(t)}{\sum_{j\in N_i(t)} w_{ij}}.
-$$
+        $$
+        N_i(t) = \{\, j : w_{ij} > 0,\ |x_j(t) - x_i(t)| \le \varepsilon \,\},\qquad
+        x_i(t+1) = \frac{\sum_{j\in N_i(t)} w_{ij}\, x_j(t)}{\sum_{j\in N_i(t)} w_{ij}}.
+        $$
 
-The network of *who actually listens to whom* changes with the opinions themselves.
-This is a network (weighted) generalisation of the original model of Hegselmann & Krause
-(2002), where each agent takes the plain, unweighted average of **all** opinions within
-$\varepsilon$ of its own (its own included). On a *Complete* network with equal trust and
-self-confidence 1 the two coincide.
-"""
+        The agent is one of its own confidants when its self-confidence $s > 0$. An agent with no
+        confidants keeps its opinion. Because who counts depends on the current opinions, the
+        network of who actually influences whom changes as opinions move.
+
+        In the original model, with the same $\varepsilon$ for everyone, opinions keep their order
+        and two agents more than $\varepsilon$ apart never come close again (Hegselmann & Krause
+        2002, Properties I–II). After finitely many steps the agents form groups that each hold one
+        opinion and never change again (Theorem 6), and different groups end more than
+        $\varepsilon$ apart (Lorenz 2007). In Hegselmann & Krause's simulations with 625 agents and
+        uniformly random initial opinions, $\varepsilon = 0.15$ ends in two camps, $\varepsilon = 0.25$ typically in a
+        consensus of all or almost all agents, and every run with $\varepsilon > 0.4$ in consensus
+        (Sect. 4.1). For large populations Fortunato (2005) finds that consensus needs
+        $\varepsilon$ above about 0.2 when everyone listens to everyone, and about 1/2 on square
+        lattices, scale-free networks and sparse random networks. He conjectures that 1/2 holds on
+        every network where the average number of ties per agent stays bounded as the population
+        grows.
+
+        **Beyond the original model.** On a *Complete* network with equal trust and $s = 1$ the rule
+        above is exactly the original one. Limiting each agent to those it listens to follows
+        Fortunato (2005), who uses networks with two-way ties, plain averages and agents updated one
+        at a time. One-way ties, unequal trust and stubborn agents, who keep their opinion and pull
+        only agents within $\varepsilon$ of it, are this platform's additions, and the results above
+        are not proved for them. The papers above start from uniformly random opinions, or evenly
+        spaced ones in some of Hegselmann & Krause's runs; the camp and centrist options are this
+        platform's.
+        """
     insights = (
-        r"Opinions freeze into separate **clusters**; the smaller $\varepsilon$, the more "
-        r"clusters. On a *Complete* network with uniform initial opinions this platform gives "
-        r"about 4 clusters for $\varepsilon = 0.1$ and 2 for $\varepsilon = 0.2$: somewhat fewer "
-        r"than $1/(2\varepsilon)$, the rough maximum Deffuant et al. (2000) estimated for their "
-        r"pairwise model.",
-        r"On a *Complete* network consensus becomes the rule as $\varepsilon$ grows past about "
-        r"0.25–0.3; with 30–60 agents, $\varepsilon = 0.25$ gives consensus in only about 35–50% of "
-        r"runs. Fortunato (2005) puts the threshold near 0.2 for very large populations. On sparse "
-        r"networks such as *Small world*, consensus needs $\varepsilon$ close to 0.5, matching "
-        r"Fortunato's numerical finding of 1/2 for networks whose average number of ties per "
-        r"agent stays bounded as the population grows.",
-        "Clusters stop talking to each other: a simple mechanism for fragmentation and polarisation.",
+        r"On *Complete* with 100 agents and uniform initial opinions, the number of final groups "
+        r"falls as $\varepsilon$ grows: about 8 for $\varepsilon = 0.05$, 4 for 0.1, 2 to 3 for "
+        r"0.15 and 2 for 0.2 (this platform's simulations, 40 runs each).",
+        r"Larger populations agree more easily. On *Complete* with $\varepsilon = 0.25$, all final "
+        r"opinions are within 0.05 of each other in 35% of runs with 30 agents and 75% with 200; "
+        r"with $\varepsilon = 0.3$, in 75% and 100% (this platform, 40 runs each). This fits "
+        r"Fortunato's threshold of about 0.2 for very large populations.",
+        r"Sparse networks need a much larger $\varepsilon$. On *Small world* ($k = 4$, "
+        r"$\beta = 0.1$) with 100 agents, consensus occurs in 5% of runs at $\varepsilon = 0.4$, "
+        r"88% at 0.5 and every run at 0.55 (this platform, 40 runs each). Fortunato did not test "
+        r"small-world networks, but their average number of ties stays fixed as they grow, so his "
+        r"conjecture of 1/2 covers them.",
     )
     references = (
         "Hegselmann, R., & Krause, U. (2002). Opinion dynamics and bounded confidence: models, "
@@ -268,7 +333,9 @@ self-confidence 1 the two coincide.
         "Fortunato, S. (2005). On the consensus threshold for the opinion dynamics of "
         "Krause–Hegselmann. *International Journal of Modern Physics C*, 16(2), 259–270. "
         "https://doi.org/10.1142/S0129183105007078",
-        DEFFUANT_2000,
+        "Lorenz, J. (2007). Continuous opinion dynamics under bounded confidence: A survey. "
+        "*International Journal of Modern Physics C*, 18(12), 1819–1838. "
+        "https://doi.org/10.1142/S0129183107011789",
     )
     parameters = (_epsilon("at most this amount"), *SCALAR_PARAMETERS)
 
@@ -284,45 +351,79 @@ self-confidence 1 the two coincide.
 class Deffuant(ScalarOpinionModel):
     key = "deffuant"
     name = "Deffuant–Weisbuch (pairwise bounded confidence)"
-    summary = "Random pairs of neighbours meet and compromise if their views are close enough."
+    summary = (
+        "Random pairs of connected agents meet and move towards each other if their opinions are "
+        "close enough."
+    )
     description = r"""
-Interactions are **pairwise and random**. Each step consists of $n$ meetings ($n$ = number
-of agents), one after another. In each meeting a tie $(j \to i)$ is picked at random; if the
-two opinions differ by **less than** $\varepsilon$, the listener moves towards the speaker
-(and the speaker towards the listener when the tie is two-way, both using the gap before
-the meeting):
+        In the model of Deffuant et al. (2000) agents meet in random pairs, one meeting at a time.
+        If the two opinions differ by less than the confidence bound $\varepsilon$, each agent moves
+        a fraction $\mu$ of the way towards the other; otherwise neither changes:
 
-$$
-|x_i - x_j| < \varepsilon \;\Rightarrow\; x_i \leftarrow x_i + \mu\,(x_j - x_i),
-\quad x_j \leftarrow x_j + \mu\,(x_i - x_j).
-$$
+        $$
+        |x_i - x_j| < \varepsilon \;\Rightarrow\; x_i \leftarrow x_i + \mu\,(x_j - x_i),
+        \quad x_j \leftarrow x_j + \mu\,(x_i - x_j).
+        $$
 
-$\mu\in(0, 0.5]$ is the convergence rate: how much of the gap is closed per meeting.
-In the original model (Deffuant et al. 2000) both agents always move; one-way ties, where only
-the listener moves, are an extension. Only *who is tied to whom* matters here: trust weights
-and self-confidence are ignored (a tie of weight 0 counts as absent).
-"""
+        The convergence parameter $\mu$ is between 0 and 0.5; at 0.5 the two meet in the middle.
+
+        Deffuant et al. simulate 1000 to 2000 agents who can all meet each other, starting from
+        uniformly random opinions. A large $\varepsilon$ (0.5 in their example) ends in a single
+        group at the average opinion, and smaller values end in several groups that no longer
+        interact. The number of groups depends mainly on $\varepsilon$ and is roughly at most
+        $1/(2\varepsilon)$, while $\mu$ and the number of agents mostly change how long it takes.
+        For intermediate $\varepsilon$ a few percent of the agents end in small groups near 0 and 1.
+        Laguna et al. (2004, Figs. 2–3) find these small groups more often when $\mu$ is larger, with
+        the large groups unchanged. On a square lattice, where each agent meets only its four
+        neighbours, the results for $\varepsilon > 0.3$ are similar but with more isolated
+        extremists (Deffuant et al. 2000). With $\mu = 1/2$, Fortunato (2004) finds that all agents
+        agree when $\varepsilon > 1/2$, on complete, lattice, random and scale-free networks alike,
+        while large populations below 1/2 keep at least two groups.
+
+        **Beyond the original model.** With a *Complete* network and two-way ties the platform runs
+        the original rule. On other networks each meeting picks one tie at random, as in Deffuant et
+        al.'s lattice; Fortunato instead pairs each agent in turn with a random neighbour. With a
+        one-way tie only the listener moves, which is this platform's option. One step is $n$
+        meetings, $n$ being the number of agents (Deffuant et al. count time in blocks of 1000
+        meetings). Trust weights and self-confidence play no role: only who is tied to whom
+        matters. Stubborn agents, who never move but still pull agents within $\varepsilon$ of
+        them, are this platform's addition, and so are the camp and centrist initial
+        distributions; the papers above start from uniform opinions.
+        """
     insights = (
-        r"Like Hegselmann–Krause, opinions split into clusters when $\varepsilon$ is small: "
-        r"at most roughly $1/(2\varepsilon)$ large clusters (Deffuant et al.'s rough estimate), "
-        r"often with a few small groups near 0 and 1.",
-        "Because meetings are random, the final clusters can change from run to run, even from "
-        "the same initial opinions.",
-        r"A small $\mu$ slows things down and hardly changes the large clusters; a large $\mu$ "
-        r"leaves more agents stranded in small minority groups near the extremes "
-        r"(Laguna et al. 2004).",
+        r"On *Complete* with 100 agents, uniform initial opinions and $\mu = 0.3$, "
+        r"$\varepsilon = 0.1$ leaves on average 4.4 large groups (each with at least 10% of the "
+        r"agents) and $\varepsilon = 0.2$ leaves 2.3, close to the $1/(2\varepsilon)$ estimate. All "
+        r"agents end within 0.05 of each other in a third of the runs at $\varepsilon = 0.3$ and "
+        r"in every run at $\varepsilon = 0.5$ (this platform's simulations, 40 runs).",
+        r"Compare $\mu = 0.5$ with $\mu = 0.05$ on *Complete* with 100 agents and "
+        r"$\varepsilon = 0.35$, running long enough for opinions to stop changing (3000 steps). "
+        r"With $\mu = 0.5$ a few agents end apart, below 0.25 or above 0.75, in 65% of runs; with "
+        r"$\mu = 0.05$, in 7% (this platform, 40 runs). Laguna et al. (2004) report the same effect "
+        r"in larger populations.",
+        r"On *Grid* with 400 agents, $\mu = 0.3$ and $\varepsilon = 0.3$, the largest group holds "
+        r"on average 89% of the agents and about 18 agents end isolated, against 97% and almost "
+        r"none on *Complete* (this platform, 20 runs, 5000 steps). At $\varepsilon = 0.15$ the grid "
+        r"breaks into about 170 groups, the largest with 9% of the agents. Deffuant et al. report "
+        r"a large group spanning their 29 × 29 lattice at this $\varepsilon$; this platform's "
+        r"20 × 20 grid does not show it.",
     )
     references = (
         DEFFUANT_2000,
         "Laguna, M. F., Abramson, G., & Zanette, D. H. (2004). Minorities in a model for opinion "
         "formation. *Complexity*, 9(4), 31–36. https://doi.org/10.1002/cplx.20018",
+        "Fortunato, S. (2004). Universality of the threshold for complete consensus for the "
+        "opinion dynamics of Deffuant et al. *International Journal of Modern Physics C*, 15(9), "
+        "1301–1307. https://doi.org/10.1142/S0129183104006728",
     )
     parameters = (
         _epsilon("less than this amount"),
         Parameter(
-            "mu", "Convergence rate", "float", 0.3, symbol="\\mu", minimum=0.01, maximum=0.5,
-            step=0.01, help="Fraction of the opinion gap closed in each successful meeting "
-                            "(0.5 on a two-way tie: the two agents meet in the middle).",
+            "mu", "Convergence parameter", "float", 0.3, symbol="\\mu", minimum=0.01, maximum=0.5,
+            step=0.01, help="Fraction of the opinion gap that each moving agent closes in a meeting "
+                            "where the two opinions differ by less than ε. With 0.5 on a two-way "
+                            "tie the two agents meet in the middle; on a one-way tie only the "
+                            "listener moves.",
         ),
         *SCALAR_PARAMETERS,
     )
@@ -338,7 +439,9 @@ and self-confidence are ignored (a tie of weight 0 counts as absent).
         if not len(self.edges):
             return new
         eps, mu = self.params["epsilon"], self.params["mu"]
-        picks = self.rng.integers(0, len(self.edges), size=self.population.n_agents)
+        # One uniform per meeting mapped to a tie: a fixed number of draws per step.
+        draws = self.rng.random(self.population.n_agents)
+        picks = np.minimum((draws * len(self.edges)).astype(int), len(self.edges) - 1)
         for (speaker, listener), mutual in zip(self.edges[picks], self.mutual[picks]):
             gap = new[speaker] - new[listener]
             if abs(gap) >= eps:

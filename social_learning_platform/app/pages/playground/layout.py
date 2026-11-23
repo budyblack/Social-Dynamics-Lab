@@ -30,18 +30,21 @@ MODES = {
     "delete": ("eraser", "Delete", "Click an agent or a tie to remove it."),
 }
 SEED = Parameter("seed", "Random seed", "int", 0, minimum=0, maximum=10**6, step=1,
-                 help="Same seed, same network and same random events: runs are reproducible. "
-                      "It draws the random network (when the network is rebuilt) and every run's "
-                      "random events.")
+                 help="Same seed, same run: results are reproducible. Each source of randomness "
+                      "(ties, trust weights, role placement, initial opinions, events during the "
+                      "run) has its own draws from the seed, so changing one setting redraws only "
+                      "what it controls. For example, switching to heterogeneous trust keeps the "
+                      "ties, the roles and the initial opinions. A new topology or number of agents "
+                      "gives new ties.")
 # Inspector label of the per-agent initial value, by the model's observable kind.
 INITIAL_LABELS = {
     "opinion": "Initial opinion, 0 to 1 (empty = drawn by the model)",
     "belief": ("Initial belief in θ*, strictly between 0 and 1, the rest split equally over the "
                "wrong states (empty = drawn by the model)"),
 }
-GENERATE_NOTE = ("Changing the settings above Regenerate network, or the random seed "
-                 "(Simulation), rebuilds the network. If you have edited the network by "
-                 "hand, your edits are kept until you click Regenerate network.")
+GENERATE_NOTE = ("The network on the canvas is built from these settings and the seed "
+                 "(Simulation). Once you edit it by hand, the bar above the network shows which "
+                 "changes are not applied yet.")
 FILE_NOTE = ("A scenario file (.json) stores the whole configuration: model and parameters, the "
              "network on the canvas (with your edits), agent roles and simulation settings.")
 EDGE_WEIGHT_HELP = (f"The trust weight is unnormalised. {WEIGHTING_NOTE} The normalised weight is "
@@ -99,7 +102,9 @@ def scenario_panel(defaults: Scenario) -> dbc.Card:
         dbc.FormText(FILE_NOTE, className="param-help d-block mt-1 mb-3"),
         dbc.Label("Guided example", className="param-label"),
         dbc.Select(id=ids.PRESET, size="sm", placeholder="Start from a guided example…",
-                   options=[{"label": t, "value": k} for k, t in presets.items()]),
+                   options=[*({"label": t, "value": k} for k, t in presets.items()),
+                            {"label": "Custom (changed from the example)", "value": ids.CUSTOM,
+                             "disabled": True}]),
         dbc.Alert(id=ids.LESSON, color="info", is_open=False, className="lesson mt-2 mb-0"),
         dbc.Accordion(
             [
@@ -124,10 +129,6 @@ def scenario_panel(defaults: Scenario) -> dbc.Card:
                     ], className="param-control"),
                     parameter_control(SCENARIO_PARAMETERS["self_weight"], defaults.self_weight,
                                       ids.SELF_WEIGHT),
-                    dbc.Button([icon("shuffle", "me-1"), "Regenerate network"], id=ids.GENERATE,
-                               color="secondary", size="sm", className="w-100",
-                               title="Rebuild the network from these settings, discarding hand edits."),
-                    html.Div(id=ids.NETWORK_MESSAGE, className="mt-2"),
                     html.Div(id=ids.NETWORK_MODEL_PARAMS, className="mt-3"),
                 ], "network"),
                 _section("3 · Agents", [
@@ -136,8 +137,9 @@ def scenario_panel(defaults: Scenario) -> dbc.Card:
                     *[_role_row(role) for role in ROLES if role != REGULAR],
                     dbc.Alert(id=ids.COMPOSITION_WARNING, color="warning", is_open=False,
                               className="small py-2"),
-                    dbc.FormText("Changing shares or placements reassigns the roles (a hand-edited "
-                                 "network keeps its roles until you click Regenerate network).",
+                    dbc.FormText("Changing shares or placements reassigns the roles. On a "
+                                 "hand-edited network, use Apply changes above the network: only "
+                                 "the roles you changed are placed again, on the network as drawn.",
                                  className="param-help"),
                     html.Div(id=ids.AGENT_MODEL_PARAMS, className="mt-3"),
                 ], "agents"),
@@ -199,12 +201,35 @@ def _inspector() -> html.Div:
         html.Div(id=ids.INSPECTOR_MESSAGE, className="mt-2"),
     ], className="mt-2")
     return html.Div([
-        html.Div("Inspector", className="inspector-title"),
         html.Div("Select an agent or a tie in Inspect mode.", id=ids.INSPECTOR_EMPTY,
                  className="param-help"),
         node_panel, edge_panel,
         html.Div(actions, id=ids.ACTIONS, hidden=True),
     ], className="inspector")
+
+
+def _group(label: str, children: list) -> html.Section:
+    """Labelled block of the Network panel."""
+    return html.Section([html.Div(label, className="net-group-label"), *children], className="net-group")
+
+
+def _network_status() -> html.Div:
+    """Status bar above the canvas: message, Apply changes and Regenerate (filled by the editor)."""
+    return html.Div([
+        html.Div(id=ids.NETWORK_MESSAGE, className="network-status-text"),
+        html.Div([
+            html.Span(dbc.Button(
+                [icon("check2", "me-1"), "Apply changes"], id=ids.APPLY_SETTINGS, color="primary",
+                size="sm", title="Apply the changed trust, self-confidence and role settings to the "
+                                 "network as drawn, keeping your other edits."),
+                id=ids.APPLY_WRAP, hidden=True),
+            html.Span(dbc.Button(
+                [icon("shuffle", "me-1"), "Regenerate (discard edits)"], id=ids.GENERATE,
+                color="secondary", outline=True, size="sm",
+                title="Build a new network from the Scenario settings, discarding the hand edits."),
+                id=ids.GENERATE_WRAP, hidden=True),
+        ], className="network-status-actions"),
+    ], id=ids.NETWORK_STATUS, className="network-status")
 
 
 def network_panel() -> dbc.Card:
@@ -244,18 +269,22 @@ def network_panel() -> dbc.Card:
         dcc.Interval(id=ids.TICK, interval=120, disabled=True),
     ], className="playback")
     body = [
-        toolbar,
-        html.Div(MODES["select"][2], id=ids.MODE_HINT, className="mode-hint"),
-        cyto.Cytoscape(
-            id=ids.GRAPH, elements=[], layout={"name": "preset", "fit": True, "padding": 20},
-            style={"width": "100%", "height": "440px"}, minZoom=0.2, maxZoom=4,
-            boxSelectionEnabled=False, autoRefreshLayout=False, className="graph-canvas",
-        ),
-        view,
-        html.Div(id=ids.LEGEND, className="legend-row"),
-        playback,
-        html.Div(id=ids.NETWORK_INFO, className="param-help mb-2"),
-        _inspector(),
+        _group("Status", [_network_status()]),
+        _group("Edit and view", [
+            toolbar,
+            html.Div(MODES["select"][2], id=ids.MODE_HINT, className="mode-hint"),
+            cyto.Cytoscape(
+                id=ids.GRAPH, elements=[], layout={"name": "preset", "fit": True, "padding": 20},
+                style={"width": "100%", "height": "440px"}, minZoom=0.2, maxZoom=4,
+                boxSelectionEnabled=False, autoRefreshLayout=False, className="graph-canvas",
+            autounselectify=True,  # the stylesheet marks the inspected element
+            ),
+            view,
+            html.Div(id=ids.LEGEND, className="legend-row"),
+            html.Div(id=ids.NETWORK_INFO, className="param-help"),
+        ]),
+        _group("Simulation playback", [playback]),
+        _group("Inspector", [_inspector()]),
     ]
     return panel("Network", body, "bezier2")
 
@@ -296,6 +325,8 @@ def layout(preset: str | None = None, model: str | None = None) -> html.Div:
     defaults = Scenario(model if model in MODELS else "degroot")
     return html.Div([
         dcc.Store(id=ids.LOADED),
+        dcc.Store(id=ids.MODEL_PANEL_FOR),
+        dcc.Store(id=ids.TOPOLOGY_PANEL_FOR),
         dcc.Store(id=ids.NETWORK_SOURCE),
         dcc.Store(id=ids.UPLOAD_RESET),
         dcc.Store(id=ids.PENDING),

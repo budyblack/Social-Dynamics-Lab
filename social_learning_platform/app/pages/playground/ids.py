@@ -6,6 +6,7 @@ from ...state import SESSION_STORE
 # Scenario panel
 QUERY = "pg-query"  # ?preset= / ?model= of the page URL
 PRESET = "pg-preset"
+CUSTOM = "custom"  # value of the preset select once the scenario differs from the example
 LESSON = "pg-lesson"
 UPLOAD = "pg-upload"
 UPLOAD_RESET = "pg-upload-reset"  # dummy output of the clientside input reset
@@ -15,6 +16,9 @@ MODEL = "pg-model"
 MODEL_SUMMARY = "pg-model-summary"
 MODEL_PARAMS = "pg-model-params"
 MODEL_PARAM = "pg-model-param"
+# Nonce of the load each parameter panel was last rendered for.
+MODEL_PANEL_FOR = "pg-model-panel-for"
+TOPOLOGY_PANEL_FOR = "pg-topology-panel-for"
 TOPOLOGY = "pg-topology"
 TOPOLOGY_INFO = "pg-topology-info"
 TOPOLOGY_PARAMS = "pg-topology-params"
@@ -24,7 +28,11 @@ WEIGHTING = "pg-weighting"
 SELF_WEIGHT = "pg-self-weight"
 SEED = "pg-seed"
 GENERATE = "pg-generate"
-NETWORK_MESSAGE = "pg-network-message"  # network rebuild errors and warnings
+APPLY_SETTINGS = "pg-apply-settings"  # apply changed settings to a hand-edited network
+APPLY_WRAP = "pg-apply-wrap"
+GENERATE_WRAP = "pg-generate-wrap"
+NETWORK_STATUS = "pg-network-status"  # status bar above the canvas
+NETWORK_MESSAGE = "pg-network-message"  # status text: built / edited / pending, or an error
 COMPOSITION_WARNING = "pg-composition-warning"
 STEPS = "pg-steps"
 AUTO_RUN = "pg-auto-run"

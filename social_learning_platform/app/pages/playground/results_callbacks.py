@@ -78,6 +78,7 @@ def scenario_on_screen(controls: dict[str, Any]) -> tuple[Scenario, list[str], d
         model_ids=State({"type": ids.MODEL_PARAM, "key": ALL}, "id"),
         elements=State(ids.GRAPH, "elements"),
         source=State(ids.NETWORK_SOURCE, "data"),
+        preset=State(ids.PRESET, "value"),
         **GENERATOR_STATE,
     ),
     prevent_initial_call=True,
@@ -112,7 +113,9 @@ def run_simulation(**kw):
             [html.Strong("This run failed: "), str(error), " The previous results were cleared."]))
     key = RESULTS.put(CachedRun(result, node_ids))
     session = {"scenario": scenario.to_dict(), "positions": positions, "elapsed": elapsed,
-               "network_edited": bool((kw.get("source") or {}).get("edited", True))}
+               "network_edited": bool((kw.get("source") or {}).get("edited", True)),
+               # checked against the scenario again on restore (see _session_payload)
+               "preset": kw.get("preset")}
     return dict(result=key, status=None, session=session)
 
 

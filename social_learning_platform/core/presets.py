@@ -93,7 +93,7 @@ for _preset in (
         "the beliefs of the whole network to deviate from the truth, even when there are many informed agents in the periphery of the network.",
         Scenario("log_linear_learning", {"accuracy": 0.7}, topology="scale_free", n_agents=40,
                  composition={MISINFORMED: 0.075, INFORMED: 0.25},
-                 placement={MISINFORMED: "hubs", INFORMED: "periphery"}, steps=400, seed=8),
+                 placement={MISINFORMED: "hubs", INFORMED: "periphery"}, steps=400, seed=4),
     ),
 ):
     PRESETS.register(_preset)

@@ -62,7 +62,8 @@ def compute_positions(network: Network, layout: str) -> dict[int, tuple[float, f
         shells = [list(order[: max(1, n // 10)]), list(order[max(1, n // 10):])]
         raw = nx.shell_layout(graph, nlist=[s for s in shells if s])
     else:
-        raw = nx.spring_layout(graph, seed=0, k=1.5 / np.sqrt(max(1, n)), iterations=80)
+        # Unweighted: positions depend only on the ties.
+        raw = nx.spring_layout(graph, seed=0, k=1.5 / np.sqrt(max(1, n)), iterations=80, weight=None)
     return {int(i): (float(x) * CANVAS_SCALE, float(-y) * CANVAS_SCALE) for i, (x, y) in raw.items()}
 
 
@@ -284,6 +285,24 @@ def restrict_roles(elements: Elements, allowed: tuple[str, ...]) -> Elements:
     return result
 
 
+def with_network_values(elements: Elements, network: Network, roles: list[str]) -> Elements:
+    """Write weights, self-confidence and roles (indexed as in ``from_elements``) onto the elements."""
+    index = {n["data"]["id"]: i for i, n in enumerate(nodes(elements))}
+    weight = {(u, v): w for u, v, w in network.edges}
+    result = []
+    for e in elements:
+        data = dict(e["data"])
+        if is_node(e):
+            i = index[data["id"]]
+            data["self_weight"] = network.self_weights[i]
+            if roles[i] != data.get("role", REGULAR):
+                data["role"], data[HELD_ROLE] = roles[i], None
+        elif data["source"] in index and data["target"] in index:
+            data["weight"] = weight[(index[data["source"]], index[data["target"]])]
+        result.append({**e, "data": data})
+    return result
+
+
 def held_roles(elements: Elements) -> int:
     """Number of agents whose role is set aside because the current model lacks it."""
     return sum(1 for n in nodes(elements) if n["data"].get(HELD_ROLE))
@@ -299,7 +318,9 @@ def with_positions(elements: Elements, positions: Mapping[int, tuple[float, floa
     ]
 
 
-def stylesheet(color_by: str, n_nodes: int, n_edges: int, pending: str | None = None) -> list[dict]:
+def stylesheet(color_by: str, n_nodes: int, n_edges: int, pending: str | None = None,
+               inspected: str | None = None) -> list[dict]:
+    """Cytoscape styles; ``pending`` and ``inspected`` are element ids to mark."""
     dense = n_edges > DENSE_EDGE_COUNT
     size = 22 if n_nodes <= 60 else 14 if n_nodes <= 150 else 10
     node_style = {
@@ -327,11 +348,13 @@ def stylesheet(color_by: str, n_nodes: int, n_edges: int, pending: str | None = 
             styles.append({"selector": selector, "style": {
                 "background-color": "data(color)", "border-color": color, "border-width": 3,
             }})
-    styles += [
-        {"selector": "node:selected", "style": {"border-color": TEXT_PRIMARY, "border-width": 3}},
-        {"selector": "edge:selected", "style": {
-            "line-color": TEXT_PRIMARY, "target-arrow-color": TEXT_PRIMARY, "opacity": 1}},
-    ]
+    if inspected:
+        styles += [
+            {"selector": f'node[id = "{inspected}"]', "style": {
+                "border-color": TEXT_PRIMARY, "border-width": 3}},
+            {"selector": f'edge[id = "{inspected}"]', "style": {
+                "line-color": TEXT_PRIMARY, "target-arrow-color": TEXT_PRIMARY, "opacity": 1}},
+        ]
     if pending:
         styles.append({"selector": f'node[id = "{pending}"]', "style": {
             "border-color": TEXT_PRIMARY, "border-width": 4, "border-style": "dashed"}})

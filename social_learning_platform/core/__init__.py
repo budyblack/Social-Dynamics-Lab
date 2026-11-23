@@ -4,6 +4,7 @@ from .metrics import METRICS, summarize
 from .models import MODELS, OpinionModel, create_model
 from .network import TOPOLOGIES, Network, generate_network
 from .presets import PRESETS
+from .randomness import Streams
 from .roles import ROLES
 from .scenario import Scenario, build_population
 from .simulation import SimulationResult, simulate
@@ -11,7 +12,7 @@ from .sweep import SweepAxis, run_sweep, sweepable_parameters
 
 __all__ = [
     "METRICS", "MODELS", "PRESETS", "ROLES", "TOPOLOGIES",
-    "Network", "OpinionModel", "Scenario", "SimulationResult", "SweepAxis",
+    "Network", "OpinionModel", "Scenario", "SimulationResult", "Streams", "SweepAxis",
     "build_population", "create_model", "generate_network", "run_sweep",
     "simulate", "summarize", "sweepable_parameters",
 ]

@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
 import numpy as np
 
 from .network import Network
+from .randomness import ROLES as ROLES_STREAM
+from .randomness import Streams
 from .roles import ASSIGNMENT_ORDER, REGULAR, ROLES
 
 PLACEMENTS: dict[str, str] = {
@@ -74,10 +76,10 @@ def role_counts(n_agents: int, composition: Mapping[str, float], allowed: Iterab
 
 
 def _priority(network: Network, placement: str, rng: np.random.Generator) -> np.ndarray:
-    """Agent order in which special roles are handed out."""
+    """Agent order in which a role is handed out; a random key per agent breaks ties."""
     if placement not in PLACEMENTS:
         raise ValueError(f"Unknown placement '{placement}'.")
-    tie_break = rng.permutation(network.n_agents)
+    tie_break = np.argsort(rng.random(network.n_agents), kind="stable")
     if placement == "random":
         return tie_break
     audience = network.audience_sizes()[tie_break]
@@ -89,16 +91,44 @@ def assign_roles(
     network: Network,
     composition: Mapping[str, float],
     placement: Mapping[str, str],
-    rng: np.random.Generator,
+    streams: Streams,
     allowed: Iterable[str],
 ) -> np.ndarray:
     """Assign roles by fraction; each role takes the free agents first in its placement order."""
     counts = role_counts(network.n_agents, composition, allowed)
     roles = np.full(network.n_agents, REGULAR, dtype=object)
     for role in ASSIGNMENT_ORDER:
-        if not counts.get(role):
-            continue
-        order = _priority(network, placement.get(role, "random"), rng)
-        free = order[roles[order] == REGULAR]
-        roles[free[: counts[role]]] = role
+        if counts.get(role):
+            _place(network, roles, role, counts[role], placement.get(role, "random"), streams)
     return roles
+
+
+def reassign_role(
+    network: Network,
+    roles: Sequence[str],
+    role: str,
+    share: float,
+    placement: str,
+    streams: Streams,
+) -> np.ndarray:
+    """Place one role again among the regular agents, leaving the other roles as they are."""
+    if role == REGULAR or role not in ROLES:
+        raise ValueError(f"Cannot place the role '{role}'.")
+    updated = np.array(roles, dtype=object)
+    updated[updated == role] = REGULAR
+    count = share_to_count(network.n_agents, share)
+    if count:
+        _place(network, updated, role, count, placement, streams)
+    return updated
+
+
+def _place(network: Network, roles: np.ndarray, role: str, count: int, placement: str,
+           streams: Streams) -> None:
+    """Give ``role`` to ``count`` regular agents, in place, following the placement order."""
+    order = _priority(network, placement, streams.get(ROLES_STREAM, role))
+    free = order[roles[order] == REGULAR]
+    if count > free.size:
+        raise ValueError(
+            f"{ROLES[role].label} agents: {count} are needed but only {free.size} agents are regular."
+        )
+    roles[free[:count]] = role
