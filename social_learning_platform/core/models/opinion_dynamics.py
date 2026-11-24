@@ -309,22 +309,16 @@ class HegselmannKrause(ScalarOpinionModel):
         at a time. One-way ties, unequal trust and stubborn agents, who keep their opinion and pull
         only agents within $\varepsilon$ of it, are this platform's additions, and the results above
         are not proved for them. The papers above start from uniformly random opinions, or evenly
-        spaced ones in some of Hegselmann & Krause's runs; the camp and centrist options are this
-        platform's.
+        spaced ones in some of Hegselmann & Krause's runs.
         """
     insights = (
         r"On *Complete* with 100 agents and uniform initial opinions, the number of final groups "
-        r"falls as $\varepsilon$ grows: about 8 for $\varepsilon = 0.05$, 4 for 0.1, 2 to 3 for "
-        r"0.15 and 2 for 0.2 (this platform's simulations, 40 runs each).",
-        r"Larger populations agree more easily. On *Complete* with $\varepsilon = 0.25$, all final "
-        r"opinions are within 0.05 of each other in 35% of runs with 30 agents and 75% with 200; "
-        r"with $\varepsilon = 0.3$, in 75% and 100% (this platform, 40 runs each). This fits "
-        r"Fortunato's threshold of about 0.2 for very large populations.",
-        r"Sparse networks need a much larger $\varepsilon$. On *Small world* ($k = 4$, "
-        r"$\beta = 0.1$) with 100 agents, consensus occurs in 5% of runs at $\varepsilon = 0.4$, "
-        r"88% at 0.5 and every run at 0.55 (this platform, 40 runs each). Fortunato did not test "
-        r"small-world networks, but their average number of ties stays fixed as they grow, so his "
-        r"conjecture of 1/2 covers them.",
+        r"falls as $\varepsilon$ grows.",
+        r"Larger populations agree more easily. Fix an $\varepsilon$ and the *Complete* network, then "
+        r"increase the population size. "
+        r"As the population grows, the likelihood of consensus increases."
+        r"Sparse networks need a much larger $\varepsilon$. Change to *Small world* ($k = 4$, "
+        r"$\beta = 0.1$ for example), and see how the consesnus occurs much less frequently than in the case before.",
     )
     references = (
         "Hegselmann, R., & Krause, U. (2002). Opinion dynamics and bounded confidence: models, "
@@ -365,7 +359,7 @@ class Deffuant(ScalarOpinionModel):
         \quad x_j \leftarrow x_j + \mu\,(x_i - x_j).
         $$
 
-        The convergence parameter $\mu$ is between 0 and 0.5; at 0.5 the two meet in the middle.
+        The convergence parameter $\mu$ is between 0 and 0.5. At 0.5 the two meet in the middle.
 
         Deffuant et al. simulate 1000 to 2000 agents who can all meet each other, starting from
         uniformly random opinions. A large $\varepsilon$ (0.5 in their example) ends in a single
@@ -382,31 +376,27 @@ class Deffuant(ScalarOpinionModel):
 
         **Beyond the original model.** With a *Complete* network and two-way ties the platform runs
         the original rule. On other networks each meeting picks one tie at random, as in Deffuant et
-        al.'s lattice; Fortunato instead pairs each agent in turn with a random neighbour. With a
+        al.'s lattice. Fortunato instead pairs each agent in turn with a random neighbour. With a
         one-way tie only the listener moves, which is this platform's option. One step is $n$
         meetings, $n$ being the number of agents (Deffuant et al. count time in blocks of 1000
         meetings). Trust weights and self-confidence play no role: only who is tied to whom
         matters. Stubborn agents, who never move but still pull agents within $\varepsilon$ of
         them, are this platform's addition, and so are the camp and centrist initial
-        distributions; the papers above start from uniform opinions.
+        distributions (the papers above start from uniform opinions).
         """
     insights = (
         r"On *Complete* with 100 agents, uniform initial opinions and $\mu = 0.3$, "
         r"$\varepsilon = 0.1$ leaves on average 4.4 large groups (each with at least 10% of the "
-        r"agents) and $\varepsilon = 0.2$ leaves 2.3, close to the $1/(2\varepsilon)$ estimate. All "
-        r"agents end within 0.05 of each other in a third of the runs at $\varepsilon = 0.3$ and "
-        r"in every run at $\varepsilon = 0.5$ (this platform's simulations, 40 runs).",
+        r"agents) and $\varepsilon = 0.2$ leaves 2.3, close to the $1/(2\varepsilon)$ estimate.",
         r"Compare $\mu = 0.5$ with $\mu = 0.05$ on *Complete* with 100 agents and "
         r"$\varepsilon = 0.35$, running long enough for opinions to stop changing (3000 steps). "
-        r"With $\mu = 0.5$ a few agents end apart, below 0.25 or above 0.75, in 65% of runs; with "
-        r"$\mu = 0.05$, in 7% (this platform, 40 runs). Laguna et al. (2004) report the same effect "
+        r"With $\mu = 0.5$ a few agents end apart, below 0.25 or above 0.75, in many different seed runs. Instead, with "
+        r"$\mu = 0.05$, this happens much less frequently as we vary the seed. Laguna et al. (2004) report the same effect "
         r"in larger populations.",
         r"On *Grid* with 400 agents, $\mu = 0.3$ and $\varepsilon = 0.3$, the largest group holds "
         r"on average 89% of the agents and about 18 agents end isolated, against 97% and almost "
         r"none on *Complete* (this platform, 20 runs, 5000 steps). At $\varepsilon = 0.15$ the grid "
-        r"breaks into about 170 groups, the largest with 9% of the agents. Deffuant et al. report "
-        r"a large group spanning their 29 × 29 lattice at this $\varepsilon$; this platform's "
-        r"20 × 20 grid does not show it.",
+        r"breaks into about 170 groups, the largest with 9% of the agents.",
     )
     references = (
         DEFFUANT_2000,
