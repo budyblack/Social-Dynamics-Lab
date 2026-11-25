@@ -6,7 +6,7 @@ from typing import ClassVar
 
 import numpy as np
 
-from ..parameters import Parameter
+from ..parameters import CUSTOM, Parameter
 from ..randomness import INITIAL
 from ..roles import STUBBORN
 from .base import MODELS, Family, OpinionModel
@@ -30,6 +30,7 @@ INITIAL_DISTRIBUTIONS = (
     ("two_camps", "Two camps, mixed: each agent near 0.25 or 0.75 at random"),
     ("split", "Two camps, split: first half of the agents near 0.25, second half near 0.75"),
     ("centrist", "Centrist: concentrated around 0.5"),
+    (CUSTOM, "Custom: a distribution per group of agents"),
 )
 
 SCALAR_PARAMETERS = (
@@ -44,8 +45,22 @@ SCALAR_PARAMETERS = (
              "'Two communities' each community is one camp. In both camp options an opinion is "
              f"drawn from a normal distribution with standard deviation {CAMP_NOISE} around its "
              "camp. Centrist: normal around 0.5 with standard deviation 0.12. Values are then "
-             "clipped to [0, 1]. Stubborn agents start at their fixed opinion, and opinions set "
-             "by hand on individual agents override all of these.",
+             "clipped to [0, 1]. Custom: split the agents into groups and choose the "
+             "distribution of each group with the button next to this field. Stubborn agents "
+             "start at their fixed opinion, and opinions set by hand on individual agents "
+             "override all of these.",
+    ),
+    Parameter(
+        "initial_groups", "Initial opinions by group", "distribution", None, symbol="x_i(0)",
+        minimum=0.0, maximum=1.0, owner="initial",
+        help="Used when Initial opinions is Custom. Every agent is in exactly one group, and "
+             "each group has its own distribution (uniform, normal, beta, triangular, "
+             "log-normal, exponential, or the same value for all). Each distribution is "
+             "restricted to [0, 1] and rescaled to total probability 1, so no value is "
+             "clipped. Agents deleted from the network are dropped from their group. One "
+             "random number per agent, in agent order, sets where the agent falls in its "
+             "group's distribution, so a single group with the uniform distribution on [0, 1] "
+             "gives the same opinions as the Uniform option.",
     ),
     Parameter(
         "stubborn_opinion", "Stubborn agents' opinion", "float", 1.0, symbol="x_s",
@@ -76,6 +91,9 @@ class ScalarOpinionModel(OpinionModel):
             opinions = centres + CAMP_NOISE * noise
         elif kind == "centrist":
             opinions = 0.5 + 0.12 * noise
+        elif kind == CUSTOM:
+            # Same stream as "uniform": one uniform group on [0, 1] reproduces that option.
+            opinions = self.custom_values("initial_groups", INITIAL, "uniform")[:, 0]
         else:
             opinions = self.streams.get(INITIAL, "uniform").random(n)
         opinions = np.clip(opinions, 0.0, 1.0)

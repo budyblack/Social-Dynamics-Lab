@@ -46,6 +46,7 @@ from .texts import (
     SEED_MODES,
     SEEDS_HINT,
     SEEDS_NOTE,
+    STATE_HELP,
     SELF_WEIGHT_HELP,
     WEIGHT_EDIT_HINT,
 )
@@ -314,6 +315,15 @@ def _seed_controls() -> html.Div:
     ], className="seed-controls")
 
 
+def _state_picker() -> html.Div:
+    """State under analysis in learning models (filled and shown by results_callbacks.list_states)."""
+    return html.Div([
+        label_row("State under analysis"),
+        dbc.RadioItems(id=ids.STATE, value=0, inline=True, options=[], className="small"),
+        help_line(STATE_HELP),
+    ], id=ids.STATE_WRAP, hidden=True, className="state-picker")
+
+
 def results_panel() -> dbc.Card:
     tabs = dbc.Tabs([
         dbc.Tab([
@@ -342,6 +352,7 @@ def results_panel() -> dbc.Card:
     ], id=ids.RESULT_TABS, active_tab="trajectories")
     body = [
         _seed_controls(),
+        _state_picker(),
         html.Div(id=ids.RESULT_HEADER, className="result-header"),
         html.Div(id=ids.STATUS),
         dcc.Loading(tabs, type="dot", delay_show=300),

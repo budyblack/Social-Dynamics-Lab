@@ -14,6 +14,7 @@ from typing import Any, ClassVar, Literal
 
 import numpy as np
 
+from ..distributions import DistributionPlan, custom_plans
 from ..parameters import Parameter, resolve
 from ..population import Population
 from ..randomness import DYNAMICS, Streams
@@ -54,6 +55,8 @@ class OpinionModel(ABC):
 
     def __init__(self, params: Mapping[str, Any] | None = None) -> None:
         self.params = resolve(self.parameters, params)
+        # Agent groups of every "distribution" parameter in use (its owner choice is Custom).
+        self.plans: dict[str, DistributionPlan] = custom_plans(self.parameters, self.params)
         self.validate()
 
     def validate(self) -> None:
@@ -76,6 +79,27 @@ class OpinionModel(ABC):
     def prepare(self) -> None:
         """Hook for per-run precomputation (called before ``initial_state``)."""
 
+    def custom_values(self, key: str, *stream: str, target: int | None = None) -> np.ndarray:
+        """Values per agent from the agent groups of the ``"distribution"`` parameter ``key``.
+
+        Returns shape ``(n_agents, number of components)``. Each component draws one uniform
+        number per agent, in agent order: the first from the stream ``stream``, the others
+        from ``(*stream, component key)``. When the plan has targets, ``target`` picks the
+        groups to draw from, and targets after the first add ``("target", index)`` to the
+        stream. Raises ``ValueError`` unless every agent is in exactly one group (of each
+        target).
+        """
+        plan, n = self.plans[key], self.population.n_agents
+        if target:
+            stream = (*stream, "target", str(target))
+        uniforms = [self.streams.get(*stream, *((component.key,) if k else ())).random(n)
+                    for k, component in enumerate(plan.components)]
+        try:
+            return plan.sample(uniforms, target)
+        except ValueError as error:
+            label = next(p.label for p in self.parameters if p.key == key)
+            raise ValueError(f"{label}: {error}") from None
+
     @abstractmethod
     def initial_state(self) -> np.ndarray:
         """State at t = 0.
@@ -88,9 +112,24 @@ class OpinionModel(ABC):
     def step(self, state: np.ndarray, t: int) -> np.ndarray:
         """State at time ``t`` given the state at ``t - 1``."""
 
-    def observable(self, states: np.ndarray) -> np.ndarray:
-        """Scalar in [0, 1] per agent and frame, shape ``(frames, n_agents)``."""
+    # A model can expose several observables (learning models: the belief in each state).
+    # Index 0 is the default one, the one ``observable_label`` describes.
+
+    def observable_names(self) -> tuple[str, ...]:
+        """Short name of each observable, by index."""
+        return (self.observable_label,)
+
+    def observable_label_of(self, index: int = 0) -> str:
+        """Axis label of observable ``index``."""
+        return self.observable_label
+
+    def observable(self, states: np.ndarray, index: int = 0) -> np.ndarray:
+        """Observable ``index``, a scalar in [0, 1] per agent and frame, shape ``(frames, n_agents)``."""
         return states
+
+    def observables(self, states: np.ndarray) -> np.ndarray:
+        """Every observable at once, shape ``(..., n_agents, len(observable_names()))``."""
+        return states[..., None]
 
 
 MODELS: Registry[type[OpinionModel]] = Registry("model")

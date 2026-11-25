@@ -10,9 +10,10 @@ import math
 from collections.abc import Mapping
 from typing import Any
 
+from .distributions import DistributionPlan, custom_plans
 from .models import MODELS
 from .network import TOPOLOGIES, WEIGHTINGS
-from .parameters import check_values, required_number
+from .parameters import check_values, required_number, resolve
 from .population import PLACEMENTS
 from .registry import Registry
 from .roles import ASSIGNMENT_ORDER
@@ -34,6 +35,14 @@ def validate_scenario(scenario: Scenario) -> Scenario:
     if scenario.weighting not in WEIGHTINGS:
         raise ValueError(f"Unknown trust weighting '{scenario.weighting}'. Available: {', '.join(WEIGHTINGS)}.")
     check_values(model.parameters, scenario.model_params, "model")
+    context = resolve(model.parameters, scenario.model_params)
+    for param in model.parameters:  # agent groups, also when their Custom choice is not selected
+        value = scenario.model_params.get(param.key) if param.kind == "distribution" else None
+        if value is not None:
+            try:
+                DistributionPlan.from_value(value, param, context)
+            except ValueError as error:
+                raise ValueError(f"{param.label}: {error}") from None
     check_values(topology.parameters, scenario.topology_params, "topology")
     if not isinstance(scenario.composition, Mapping) or not isinstance(scenario.placement, Mapping):
         raise ValueError("composition and placement must be JSON objects.")
@@ -68,5 +77,11 @@ def validate_scenario(scenario: Scenario) -> Scenario:
         if model.observable_kind == "belief" and value in (0.0, 1.0):
             raise ValueError(f"The initial belief in θ* of agent {agent} is {value:g}; in learning "
                              "models it must lie strictly between 0 and 1.")
+    for key, plan in custom_plans(model.parameters, context).items():
+        try:
+            plan.check_agents(range(scenario.n_agents))
+        except ValueError as error:
+            label = next(p.label for p in model.parameters if p.key == key)
+            raise ValueError(f"{label}: {error}") from None
     build_population(scenario, model.roles)  # roles, composition and topology parameters
     return scenario

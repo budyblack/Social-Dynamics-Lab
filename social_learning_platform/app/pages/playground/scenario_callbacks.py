@@ -23,15 +23,17 @@ from dash import (
 )
 from dash.exceptions import PreventUpdate
 
+from ....core.distributions import DistributionPlan
 from ....core.models import MODELS
 from ....core.network import TOPOLOGIES
-from ....core.parameters import required_number, resolve
+from ....core.parameters import CUSTOM, required_number, resolve
 from ....core.population import role_counts, share_to_count
 from ....core.presets import PRESETS
 from ....core.roles import ASSIGNMENT_ORDER, REGULAR, ROLES
 from ....core.scenario import SCENARIO_PARAMETERS, Scenario
 from ....core.validation import validate_scenario
 from ... import cyto
+from ...components import distribution_editor as editor
 from ...components.common import information_badge, reference_markdown, role_options
 from ...components.controls import (
     collect,
@@ -49,6 +51,11 @@ DEFAULT_PRESET = "consensus"
 UPLOAD_ERRORS = (ValueError, KeyError, TypeError, AttributeError, IndexError, OverflowError)
 
 
+# Accepted agent groups of the model's "distribution" parameters (one editor each).
+MODEL_PLANS = editor.part_id(editor.PLAN, ids.MODEL_PARAM, ALL)
+PLAN_STATE = dict(model_plan_ids=State(MODEL_PLANS, "id"), model_plans=State(MODEL_PLANS, "data"))
+
+
 def generator_scenario(controls: dict[str, Any]) -> Scenario:
     """Scenario that generates its network from the current panel settings.
 
@@ -56,9 +63,13 @@ def generator_scenario(controls: dict[str, Any]) -> Scenario:
     control is empty or invalid. ``steps`` is read only if ``controls`` has it.
     """
     steps = SCENARIO_PARAMETERS["steps"]
+    model_params = {
+        **collect(controls.get("model_ids", []), controls.get("model_values", [])),
+        **collect(controls.get("model_plan_ids", []), controls.get("model_plans", [])),
+    }
     return Scenario(
         model=controls["model"],
-        model_params=collect(controls.get("model_ids", []), controls.get("model_values", [])),
+        model_params=model_params,
         topology=controls["topology"],
         topology_params=collect(controls["topology_ids"], controls["topology_values"]),
         n_agents=required_number(controls["n_agents"], SCENARIO_PARAMETERS["n_agents"]),
@@ -99,11 +110,34 @@ def explicit_scenario(controls: dict[str, Any], elements: cyto.Elements) -> tupl
     network, roles, initial, node_ids = cyto.from_elements(elements)
     allowed = MODELS.get(controls["model"]).roles
     placeholder = {**controls, "n_agents": SCENARIO_PARAMETERS["n_agents"].default}
-    scenario = generator_scenario(placeholder).replace(
+    scenario = generator_scenario(placeholder)
+    scenario = scenario.replace(
         n_agents=network.n_agents, network=network,
         roles=[r if r in allowed else REGULAR for r in roles], initial_opinions=initial,
+        model_params=plans_by_index(scenario.model, scenario.model_params, node_ids),
     )
     return scenario, node_ids
+
+
+def plans_by_index(model: str, params: dict[str, Any], node_ids: list[str]) -> dict[str, Any]:
+    """Model parameters with the agent groups in use rewritten from node ids to agent indices.
+
+    The editor lists agents by their id on the canvas, which skips the ids of deleted
+    agents; the simulation numbers agents ``0..n-1`` in canvas order. Deleted agents are
+    dropped from their group. Raises ``ValueError`` if a group in use is invalid.
+    """
+    index = {int(node): i for i, node in enumerate(node_ids) if str(node).isdigit()}
+    params = dict(params)
+    spec = MODELS.get(model).parameters
+    for param in spec:
+        if param.kind != "distribution" or params.get(param.owner) != CUSTOM or not params.get(param.key):
+            continue
+        try:
+            plan = DistributionPlan.from_value(params[param.key], param, resolve(spec, params))
+        except ValueError as error:
+            raise ValueError(f"{param.label}: {error}") from None
+        params[param.key] = plan.relabel(index).to_value()
+    return params
 
 
 GENERATOR_STATE = dict(
@@ -314,11 +348,13 @@ def load_scenario(preset, upload, query, session, filename):
         source=Input(ids.NETWORK_SOURCE, "data"),
         model=Input(ids.MODEL, "value"),
         model_values=Input({"type": ids.MODEL_PARAM, "key": ALL}, "value"),
+        model_plans=Input(MODEL_PLANS, "data"),
         steps=Input(ids.STEPS, "value"),
         **SETTING_INPUTS,
     ),
     state=dict(
         model_ids=State({"type": ids.MODEL_PARAM, "key": ALL}, "id"),
+        model_plan_ids=PLAN_STATE["model_plan_ids"],
         topology_ids=GENERATOR_STATE["topology_ids"],
         loaded=State(ids.LOADED, "data"),
         shown=State(ids.PRESET, "value"),
@@ -394,6 +430,42 @@ def render_model_panel(model, loaded, paint_role):
         initial_label=INITIAL_LABELS[spec.observable_kind],
         panel_for=(loaded or {}).get("nonce"),
     )
+
+
+@callback(
+    Output(editor.part_id(editor.CONTEXT, ids.MODEL_PARAM, ALL), "data"),
+    Input(ids.GRAPH, "elements"),
+    Input({"type": ids.MODEL_PARAM, "key": ALL}, "value"),
+    State({"type": ids.MODEL_PARAM, "key": ALL}, "id"),
+    State(editor.part_id(editor.CONTEXT, ids.MODEL_PARAM, ALL), "id"),
+)
+def share_context(elements, model_values, model_ids, editors):
+    """Tell every distribution editor of the model panel which agents the network has and the
+    other model parameters (what a row defines may depend on them, e.g. the number of states).
+
+    Also runs when an editor appears (its store is an output), so it never starts empty.
+    """
+    agents = [int(n["data"]["id"]) for n in cyto.nodes(elements or []) if str(n["data"]["id"]).isdigit()]
+    return [editor.context_data(agents, collect(model_ids, model_values))] * len(editors)
+
+
+@callback(
+    Output({"type": ids.MODEL_PARAM, "key": ALL}, "value"),
+    Input(editor.part_id(editor.ACCEPTED, ids.MODEL_PARAM, ALL), "data"),
+    State({"type": ids.MODEL_PARAM, "key": ALL}, "id"),
+    State(ids.MODEL, "value"),
+    prevent_initial_call=True,
+)
+def select_custom(accepted, control_ids, model):
+    """After Accept in a distribution editor, set its owner choice to Custom."""
+    trigger = ctx.triggered_id
+    if not isinstance(trigger, Mapping) or not ctx.triggered[0]["value"]:
+        raise PreventUpdate  # an editor (re)created by the model panel, not an Accept
+    owner = next((p.owner for p in MODELS.get(model).parameters
+                  if p.kind == "distribution" and p.key == trigger["key"]), None)
+    if owner is None:
+        raise PreventUpdate
+    return [CUSTOM if c["key"] == owner else no_update for c in control_ids]
 
 
 @callback(

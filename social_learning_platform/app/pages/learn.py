@@ -127,6 +127,7 @@ def _parameter_table(parameters: tuple[Parameter, ...]) -> dcc.Markdown:
     rows = ["| Symbol | Parameter | Meaning | Range | Default |", "|---|---|---|---|---|"]
     for p in parameters:
         default = dict(p.choices).get(p.default, p.default) if p.kind == "choice" else p.default
+        default = "—" if default is None else default
         sym = f"${p.symbol}$" if p.symbol else ""
         rows.append(f"| {sym} | {p.label} | {p.help} | {p.describe_range()} | {default} |")
     return dcc.Markdown("\n".join(rows), mathjax=True, className="param-table")

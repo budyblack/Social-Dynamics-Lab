@@ -14,6 +14,7 @@ from ...figures import node_colors
 from ...state import RESULTS
 from ...theme import color_scale
 from . import ids
+from .results_callbacks import state_index
 
 PLAYBACK_FRAMES = 150
 
@@ -39,12 +40,16 @@ def _gradient_legend(kind: str, label: str) -> html.Div:
     Input(ids.VERSION, "data"),
     Input(ids.PENDING, "data"),
     Input(ids.SELECTION, "data"),
+    Input(ids.STATE, "value"),
     State(ids.GRAPH, "elements"),
     State(ids.MODEL, "value"),
     prevent_initial_call=True,
 )
-def colour_network(frame, color_by, result, _, pending, selection, elements, model):
-    """Colour agents by role or by opinion at the selected frame, and mark the inspected element."""
+def colour_network(frame, color_by, result, _, pending, selection, state, elements, model):
+    """Colour agents by role or by opinion at the selected frame, and mark the inspected element.
+
+    In learning models the opinion is the belief in the state chosen in the Results panel.
+    """
     elements = elements or []
     run = RESULTS.get(result)
     mode = color_by if run else "role"
@@ -65,9 +70,11 @@ def colour_network(frame, color_by, result, _, pending, selection, elements, mod
                     if RESULTS.expired(result) else "Run a simulation to colour by opinion.")
             legend = html.Div([legend, html.Div(note, className="param-help")])
         return style, no_update, legend, time_label
-    values = run.result.observable[frame]
-    colors = dict(zip(run.node_ids, node_colors(values, run.result.model.observable_kind), strict=True))
-    legend = _gradient_legend(run.result.model.observable_kind, run.result.model.observable_label)
+    run_model = run.result.model
+    index = state_index(run, state)
+    values = run_model.observable(run.result.states[frame], index)
+    colors = dict(zip(run.node_ids, node_colors(values, run_model.observable_kind), strict=True))
+    legend = _gradient_legend(run_model.observable_kind, run_model.observable_label_of(index))
     patch = Patch()  # send only node colours, not the whole graph
     for index, element in enumerate(elements):
         if cyto.is_node(element):

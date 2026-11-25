@@ -61,6 +61,34 @@ body {
 .info-popover .popover-body { color: var(--text-secondary); line-height: 1.4; }
 .info-popover .popover-body p:last-child, .info-popover .popover-body .param-help p:last-child { margin-bottom: 0; }
 .param-slider { padding-top: 4px; padding-bottom: 4px; }
+/* A control with a button on its right (e.g. a choice and its distribution editor) */
+.control-with-addon { display: flex; align-items: center; gap: 6px; }
+.control-with-addon .control-main { flex: 1 1 auto; min-width: 0; }
+
+/* Distribution editor popup: one row per group of agents */
+.dist-rows { display: flex; flex-direction: column; gap: 6px; }
+.dist-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; padding: 8px 10px;
+            border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
+.dist-row.active { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
+.dist-row-number { align-self: center; min-width: 1.4rem; font-size: 0.8rem; font-weight: 600;
+                   color: var(--text-muted); text-align: center; }
+.dist-field-label { font-size: 0.72rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 2px; }
+.dist-field-agents { flex: 0 1 12rem; min-width: 9rem; }
+.dist-lines { flex: 1 1 26rem; display: flex; flex-direction: column; gap: 4px; }
+.dist-line { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; padding: 2px 4px;
+             border-radius: 4px; }
+.dist-row.active .dist-line.active { background: var(--line); }
+.dist-line-label { flex: 0 0 10rem; align-self: center; display: flex; align-items: center; gap: 6px;
+                   font-size: 0.78rem; font-weight: 600; color: var(--text-primary); }
+.dist-line-target { width: 4.5rem; flex: 0 0 auto; }  /* the state a row is for */
+.dist-modes { margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.dist-modes .form-check-label { font-size: 0.85rem; }
+.dist-modes .param-help { margin-top: 2px; }
+.dist-field-kind { flex: 0 0 9.5rem; }
+.dist-row-params { display: flex; flex-wrap: wrap; gap: 8px; }
+.dist-field-param { width: 7.5rem; }
+.dist-row-remove { margin-left: auto; }
+.dist-graph { margin-top: 8px; }
 .model-summary { font-size: 0.8rem; color: var(--text-secondary); margin: 8px 0 12px; }
 .lesson { font-size: 0.8rem; }
 .scenario-accordion .accordion-button { font-size: 0.88rem; font-weight: 600; padding: 10px 12px; }
@@ -101,6 +129,7 @@ body {
 /* Results */
 .seed-controls { padding-bottom: 10px; margin-bottom: 10px; border-bottom: 1px solid var(--line); }
 .agent-picker { max-width: 360px; font-size: 0.85rem; }
+.state-picker { padding-bottom: 10px; margin-bottom: 10px; border-bottom: 1px solid var(--line); }
 .result-header { margin-bottom: 8px; }
 .result-graph { height: 440px; }
 .stat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px; }

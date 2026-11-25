@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import warnings
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cached_property
 
 import numpy as np
@@ -101,6 +101,8 @@ class Ensemble:
     """
 
     runs: tuple[SimulationResult, ...]
+    # Stacked observable of the last other index asked for (one slot keeps memory bounded).
+    _other: dict[int, np.ndarray] = field(default_factory=dict, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if not self.runs:
@@ -136,22 +138,33 @@ class Ensemble:
         """Observable of every run, shape ``(seeds, frames, n_agents)``."""
         return np.stack([run.observable for run in self.runs])
 
+    def observables_of(self, index: int = 0) -> np.ndarray:
+        """Observable ``index`` of every run, shape ``(seeds, frames, n_agents)``."""
+        if index == 0:
+            return self.observables
+        stacked = self._other.get(index)
+        if stacked is None:
+            stacked = np.stack([run.observable_of(index) for run in self.runs])
+            self._other.clear()
+            self._other[index] = stacked
+        return stacked
+
     @property
     def nbytes(self) -> int:
         return sum(_stored_bytes(run) for run in self.runs)
 
-    def group_series(self, agents: np.ndarray) -> np.ndarray:
-        """Mean observable of ``agents`` in each run over time, shape ``(seeds, frames)``."""
-        return self.observables[:, :, agents].mean(axis=2)
+    def group_series(self, agents: np.ndarray, index: int = 0) -> np.ndarray:
+        """Mean observable ``index`` of ``agents`` in each run over time, shape ``(seeds, frames)``."""
+        return self.observables_of(index)[:, :, agents].mean(axis=2)
 
-    def agent_series(self, agent: int) -> np.ndarray:
-        """Observable of one agent in each run over time, shape ``(seeds, frames)``."""
-        return self.observables[:, :, agent]
+    def agent_series(self, agent: int, index: int = 0) -> np.ndarray:
+        """Observable ``index`` of one agent in each run over time, shape ``(seeds, frames)``."""
+        return self.observables_of(index)[:, :, agent]
 
-    def metric_table(self, groups: Sequence[str]) -> pd.DataFrame:
-        """One row per (seed, group) with every applicable metric (as in a sweep)."""
+    def metric_table(self, groups: Sequence[str], index: int = 0) -> pd.DataFrame:
+        """One row per (seed, group) with every applicable metric on observable ``index``."""
         rows = [
-            {"seed": int(run.scenario.seed), "group": group} | summarize(run, group)
+            {"seed": int(run.scenario.seed), "group": group} | summarize(run, group, index)
             for run in self.runs for group in groups if select_agents(run, group).size
         ]
         return pd.DataFrame(rows)

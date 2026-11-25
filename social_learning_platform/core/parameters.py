@@ -6,6 +6,10 @@ parameter glossary and the sweep axes are all generated from it.
 ``coerce`` and ``resolve`` repair values (clip into range, fall back to the
 default); ``required_number`` and ``check_values`` reject them instead, for
 values typed by the user or read from a file.
+
+A ``"distribution"`` parameter holds per-agent values drawn from a distribution
+per group of agents (see ``distributions``). It belongs to a ``"choice"``
+parameter, its ``owner``, and is used when the owner is set to ``CUSTOM``.
 """
 
 from __future__ import annotations
@@ -15,8 +19,10 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
-ParamKind = Literal["int", "float", "choice", "bool"]
+ParamKind = Literal["int", "float", "choice", "bool", "distribution"]
 Section = Literal["model", "network", "agents"]
+
+CUSTOM = "custom"  # choice value that hands the values over to the owned "distribution" parameter
 
 
 @dataclass(frozen=True)
@@ -30,6 +36,11 @@ class Parameter:
     popover). ``hint`` is a one-line summary shown under the control when ``help``
     is longer than one sentence; it keeps any constraint needed to fill the field.
     Without a ``hint`` the control shows ``help`` itself.
+
+    A ``"distribution"`` parameter stores agent groups as ``{"mode", "rows"}`` (see
+    ``distributions.DistributionPlan``). ``minimum`` and ``maximum`` bound the values it
+    draws, ``owner`` is the key of the choice parameter that selects it, and ``layout`` is
+    the key of what each row defines (``distributions.LAYOUTS``).
     """
 
     key: str
@@ -45,6 +56,8 @@ class Parameter:
     section: Section = "model"
     role: str | None = None
     hint: str = ""
+    owner: str = ""
+    layout: str = "single"
 
     @property
     def is_numeric(self) -> bool:
@@ -56,6 +69,8 @@ class Parameter:
             return self.default
         if self.kind == "bool":
             return bool(value)
+        if self.kind == "distribution":
+            return value if isinstance(value, Mapping) else self.default
         if self.kind == "choice":
             allowed = [c[0] for c in self.choices]
             return value if value in allowed else self.default
@@ -72,6 +87,8 @@ class Parameter:
             return " / ".join(label for _, label in self.choices)
         if self.kind == "bool":
             return "on / off"
+        if self.kind == "distribution":
+            return f"a distribution per group of agents, on [{self.minimum:g}, {self.maximum:g}]"
         return f"[{self.minimum:g}, {self.maximum:g}]"
 
 
@@ -119,5 +136,9 @@ def check_values(parameters: Iterable[Parameter], values: Any, what: str) -> Non
         elif param.kind == "bool":
             if not isinstance(value, bool):
                 raise ValueError(f"{param.label}: expected true or false.")
+        elif param.kind == "distribution":
+            # the groups themselves are checked by ``distributions.DistributionPlan.from_rows``
+            if value is not None and not isinstance(value, Mapping):
+                raise ValueError(f"{param.label}: expected an object with the agent groups.")
         else:
             required_number(value, param)

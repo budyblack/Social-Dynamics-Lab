@@ -37,8 +37,8 @@ class SimulationResult:
     """Trajectory of one run.
 
     ``states`` is recorded only at the frames ``times`` (for plotting), whereas
-    ``step_stats`` summarises every step for the groups the metrics use: ``"all"``
-    (non-stubborn agents) and each role present.
+    ``step_stats[index]`` summarises observable ``index`` at every step for the groups the
+    metrics use: ``"all"`` (non-stubborn agents) and each role present.
     """
 
     scenario: Scenario
@@ -46,12 +46,20 @@ class SimulationResult:
     population: Population
     times: np.ndarray
     states: np.ndarray
-    step_stats: dict[str, StepStats] = field(default_factory=dict)
+    step_stats: list[dict[str, StepStats]] = field(default_factory=list)
 
     @cached_property
     def observable(self) -> np.ndarray:
-        """Plotted quantity in [0, 1], shape ``(frames, n_agents)``."""
+        """Default plotted quantity in [0, 1], shape ``(frames, n_agents)``."""
         return self.model.observable(self.states)
+
+    def observable_of(self, index: int = 0) -> np.ndarray:
+        """Observable ``index`` (e.g. the belief in state ``index``), shape ``(frames, n_agents)``."""
+        return self.observable if index == 0 else self.model.observable(self.states, index)
+
+    def final(self, index: int = 0) -> np.ndarray:
+        """Observable ``index`` at the last frame, shape ``(n_agents,)``."""
+        return self.model.observable(self.states[-1], index)
 
     @property
     def roles(self) -> np.ndarray:
@@ -74,6 +82,42 @@ def metric_groups(population: Population) -> dict[str, np.ndarray]:
     return {key: agents for key, agents in groups.items() if agents.size}
 
 
+class _StepRecorder:
+    """Min, max and mean of every observable over each group, at every step.
+
+    Steps are buffered in chunks of ``CHUNK`` and reduced together, so memory stays
+    O(CHUNK·n·observables) however long the run.
+    """
+
+    CHUNK = 256
+
+    def __init__(self, steps: int, n_agents: int, count: int, groups: dict[str, np.ndarray]) -> None:
+        self.groups = groups
+        self.summary = {key: np.empty((3, steps + 1, count)) for key in groups}  # min, max, mean
+        self.buffer = np.empty((min(self.CHUNK, steps + 1), n_agents, count))
+        self.start = self.filled = 0
+
+    def add(self, observed: np.ndarray) -> None:
+        self.buffer[self.filled] = observed
+        self.filled += 1
+        if self.filled == len(self.buffer):
+            self.flush()
+
+    def flush(self) -> None:
+        block, end = self.buffer[:self.filled], self.start + self.filled
+        for key, agents in self.groups.items():
+            values = block[:, agents]
+            for row, f in enumerate((np.min, np.max, np.mean)):
+                self.summary[key][row, self.start:end] = f(values, axis=1)
+        self.start, self.filled = end, 0
+
+    def stats(self) -> list[dict[str, StepStats]]:
+        if self.filled:
+            self.flush()
+        count = self.buffer.shape[2]
+        return [{key: StepStats(*s[:, :, i]) for key, s in self.summary.items()} for i in range(count)]
+
+
 def simulate(scenario: Scenario, max_frames: int = MAX_FRAMES) -> SimulationResult:
     """Simulate ``scenario``, storing at most ``max_frames`` full frames.
 
@@ -88,19 +132,16 @@ def simulate(scenario: Scenario, max_frames: int = MAX_FRAMES) -> SimulationResu
     population = build_population(scenario, model.roles)
     state = model.setup(population, scenario.streams)
 
-    # Observable at every step (O(T·n) floats, freed after the summaries are computed).
-    observed = np.empty((steps + 1, population.n_agents))
-    observed[0] = model.observable(state)
+    recorder = _StepRecorder(steps, population.n_agents, len(model.observable_names()),
+                             metric_groups(population))
+    recorder.add(model.observables(state))
     stride = max(1, math.ceil(steps / max(1, max_frames - 1)))
     times, frames = [0], [state.copy()]
     for t in range(1, steps + 1):
         state = model.step(state, t)
-        observed[t] = model.observable(state)
+        recorder.add(model.observables(state))
         if t % stride == 0 or t == steps:
             times.append(t)
             frames.append(state.copy())
-    step_stats = {
-        key: StepStats(*(f(observed[:, agents], axis=1) for f in (np.min, np.max, np.mean)))
-        for key, agents in metric_groups(population).items()
-    }
-    return SimulationResult(scenario, model, population, np.array(times), np.array(frames), step_stats)
+    return SimulationResult(scenario, model, population, np.array(times), np.array(frames),
+                            recorder.stats())

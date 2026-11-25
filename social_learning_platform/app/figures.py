@@ -16,6 +16,7 @@ from ..core.roles import ROLES
 from ..core.simulation import SimulationResult
 from ..core.theory import TheoryReport
 from .theme import (
+    ACCENT,
     ALL_COLOR,
     BELIEF_SCALE,
     DENSITY_SCALE,
@@ -114,10 +115,11 @@ def trajectories(
     show_agents: bool,
     current_time: float | None,
     node_ids: Sequence[str] | None = None,
+    index: int = 0,
 ) -> go.Figure:
-    """Each agent's opinion over time (thin) and the mean of every role (bold)."""
+    """Each agent's observable ``index`` over time (thin) and the mean of every role (bold)."""
     fig = go.Figure()
-    values, times, roles = result.observable, result.times, result.roles
+    values, times, roles = result.observable_of(index), result.times, result.roles
     names = _ids(node_ids, len(roles))
     groups = result.population.groups()
     if show_agents:
@@ -139,7 +141,7 @@ def trajectories(
             line=dict(width=2.5 if show_agents else 2, color=ROLE_COLORS[role]),
             hovertemplate=f"{ROLES[role].label} mean<br>t=%{{x}}<br>%{{y:.3f}}<extra></extra>",
         ))
-    return _finish_trajectories(fig, current_time, result.model.observable_label)
+    return _finish_trajectories(fig, current_time, result.model.observable_label_of(index))
 
 
 def _spread_traces(
@@ -188,22 +190,24 @@ def ensemble_trajectories(
     node_ids: Sequence[str] | None = None,
     agent: int | None = None,
     band: str = DEFAULT_BAND,
+    index: int = 0,
 ) -> go.Figure:
     """Opinions over time for one or several seeds, for every role or for one agent.
 
     One seed and no agent: the single-run plot (``trajectories``). Several seeds: each line
     is the mean over seeds, with a shaded quantile band; ``show_lines`` adds one thin line
-    per seed. ``agent`` (an agent index) restricts the plot to that agent.
+    per seed. ``agent`` (an agent index) restricts the plot to that agent. ``index`` is the
+    observable plotted (learning models: the state whose belief is shown).
     """
     result, seeds = ensemble.reference, ensemble.seeds
     if agent is None and ensemble.is_single:
-        return trajectories(result, show_lines, current_time, node_ids)
+        return trajectories(result, show_lines, current_time, node_ids, index)
     fig = go.Figure()
     times, roles = ensemble.times, ensemble.roles
     band_label = BANDS[band][0].lower()
     if agent is not None:
         name = f"Agent {_ids(node_ids, len(roles))[agent]} ({ROLES[roles[agent]].label})"
-        _spread_traces(fig, times, ensemble.agent_series(agent), seeds, name,
+        _spread_traces(fig, times, ensemble.agent_series(agent, index), seeds, name,
                        ROLE_COLORS[roles[agent]], band, show_lines)
         if not ensemble.is_single:
             _note(fig, f"{name}, {seed_text(seeds)}: line = mean, band = {band_label}"
@@ -211,16 +215,16 @@ def ensemble_trajectories(
         fig.update_layout(showlegend=True)
     else:
         for role, members in result.population.groups().items():
-            _spread_traces(fig, times, ensemble.group_series(members), seeds,
+            _spread_traces(fig, times, ensemble.group_series(members, index), seeds,
                            f"{ROLES[role].label} (mean of {members.size})", ROLE_COLORS[role], band,
                            show_lines)
         _note(fig, f"Role averages, {seed_text(seeds)}: line = mean over seeds, band = {band_label}"
               + (", thin lines = each seed" if show_lines else ""))
-    return _finish_trajectories(fig, current_time, result.model.observable_label)
+    return _finish_trajectories(fig, current_time, result.model.observable_label_of(index))
 
 
-def distribution(source: SimulationResult | Ensemble, bins: int = 40) -> go.Figure:
-    """Share of non-stubborn agents at each opinion level over time (where opinions concentrate).
+def distribution(source: SimulationResult | Ensemble, bins: int = 40, index: int = 0) -> go.Figure:
+    """Share of non-stubborn agents at each level of observable ``index`` over time.
 
     For several seeds the agents of every run are pooled: each cell is the share of
     (agent, seed) pairs at that level.
@@ -229,7 +233,7 @@ def distribution(source: SimulationResult | Ensemble, bins: int = 40) -> go.Figu
     result = ensemble.reference
     agents = result.updating_agents
     edges = np.linspace(0, 1, bins + 1)
-    pooled = ensemble.observables[:, :, agents].transpose(1, 0, 2).reshape(len(ensemble.times), -1)
+    pooled = ensemble.observables_of(index)[:, :, agents].transpose(1, 0, 2).reshape(len(ensemble.times), -1)
     counts = np.stack([np.histogram(frame, bins=edges)[0] for frame in pooled])
     share = counts.T / max(1, pooled.shape[1])
     centres = (edges[:-1] + edges[1:]) / 2
@@ -249,7 +253,7 @@ def distribution(source: SimulationResult | Ensemble, bins: int = 40) -> go.Figu
         hovertemplate=("t=%{x}<br>value≈%{y:.3f}<br>%{z:.1%} of non-stubborn agents"
                        + ("" if ensemble.is_single else " (all seeds)") + "<extra></extra>"),
     ))
-    fig.update_layout(xaxis_title="Time step", yaxis_title=result.model.observable_label)
+    fig.update_layout(xaxis_title="Time step", yaxis_title=result.model.observable_label_of(index))
     return fig
 
 
@@ -481,4 +485,36 @@ def sweep_heatmap(
         colorscale=BELIEF_SCALE, cmin=low, cmax=high,
         colorbar=dict(title=METRICS.get(metric).label, thickness=10, outlinewidth=0, tickformat=".3~g")))
     fig.update_layout(margin=dict(t=70))
+    return fig
+
+
+def density_figure(x: np.ndarray, y: np.ndarray, low: float, high: float, title: str,
+                   axis_label: str, note: str = "", point: bool = False) -> go.Figure:
+    """Density of one distribution on ``[low, high]``.
+
+    With ``point``, ``x`` holds the single value of a point mass, drawn as a spike (it has
+    no density). NaN values of ``y`` (infinite densities at a bound) leave a gap.
+    """
+    fig = go.Figure()
+    if point:
+        value = float(x[0])
+        fig.add_trace(go.Scatter(x=[value, value], y=[0, 1], mode="lines", hoverinfo="skip",
+                                 line=dict(color=ACCENT, width=3)))
+        fig.add_trace(go.Scatter(x=[value], y=[1], mode="markers", marker=dict(color=ACCENT, size=9),
+                                 hovertemplate="Every agent of the group at %{x:.3g}<extra></extra>"))
+        fig.update_yaxes(visible=False, range=[0, 1.15])
+    else:
+        fig.add_trace(go.Scatter(
+            x=x, y=y, mode="lines", fill="tozeroy", line=dict(color=ACCENT, width=2),
+            fillcolor=_rgba(ACCENT, 0.15), connectgaps=False,
+            hovertemplate="%{x:.3f}<br>density %{y:.3f}<extra></extra>",
+        ))
+        fig.update_yaxes(title_text="Density", rangemode="tozero")
+    span = high - low
+    fig.update_xaxes(title_text=axis_label, range=[low - 0.02 * span, high + 0.02 * span])
+    fig.update_layout(showlegend=False, height=280, hovermode="closest")
+    _note(fig, title)
+    if note:  # second line, just above the plotting area
+        fig.add_annotation(text=note, xref="paper", yref="paper", x=0, y=1.02, xanchor="left",
+                           yanchor="bottom", showarrow=False, font=dict(size=11, color=TEXT_MUTED))
     return fig

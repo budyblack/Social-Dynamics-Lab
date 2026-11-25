@@ -13,9 +13,27 @@ from ...core.models.base import Family
 from ...core.roles import ROLES
 from ..theme import ROLE_COLORS
 
+GREEK = {
+    "lambda": "λ", "varepsilon": "ε", "epsilon": "ε", "mu": "μ", "gamma": "γ", "beta": "β",
+    "theta": "θ", "varphi": "φ", "rho": "ρ",
+}
+# base, then one subscript: either braced (``p_{in}``) or a single run of letters/digits (``x_i(0)``)
+_SUBSCRIPT = re.compile(r"^(.*?)_(\{[^}]*\}|[A-Za-z0-9]+)(.*)$")
+
 
 def icon(name: str, className: str = "") -> html.I:
     return html.I(className=f"bi bi-{name} {className}".strip())
+
+
+def symbol(latex: str) -> html.Span:
+    """Render a simple LaTeX symbol (Greek letters, one subscript) without MathJax."""
+    if not latex:
+        return html.Span()
+    match = _SUBSCRIPT.match(latex)
+    base, sub, rest = match.groups() if match else (latex, "", "")
+    base = re.sub(r"\\(\w+)", lambda m: GREEK.get(m.group(1), m.group(1)), base)
+    return html.Span([base, html.Sub(sub.strip("{}")) if sub else None, rest or None],
+                     className="param-symbol")
 
 
 def compact_alert(message: Any, color: str = "danger") -> dbc.Alert:

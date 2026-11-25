@@ -98,3 +98,5 @@ SEEDS_NOTE = [
 AGENT_HELP = ("Type or pick an agent id (as shown on the network) to plot only that agent. With a "
               "range of seeds, the line is its mean over seeds.")
 ALL_AGENTS_LABEL = "All agents (role averages)"
+STATE_HELP = ("Whose belief the plots, metrics and canvas colours show. θ* is the true state. "
+              "The Theory tab always compares θ* with the wrong states.")

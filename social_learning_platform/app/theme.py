@@ -27,6 +27,8 @@ ROLE_COLORS: dict[str, str] = {
 # Aggregate "all non-stubborn agents" series: a dark neutral, distinct from every role colour
 # (OKLab ΔE ≥ 26 against each role under normal, protan, deutan and tritan vision).
 ALL_COLOR = "#3b3a36"
+# Accent (links, active controls) and single-series curves such as a distribution's density.
+ACCENT = "#2a78d6"
 
 # Diverging (scalar opinions 0 ↔ 1, neutral grey midpoint) and sequential (belief in truth).
 OPINION_SCALE = [

@@ -6,11 +6,14 @@ so a callback can collect a whole panel with ``ALL``.
 Help follows two levels: a short line always visible under the control, and the
 full explanation in an info popover (a "toggletip": opened by clicking or tapping
 the ⓘ button, closed by clicking it again or anywhere outside the popover).
+
+A ``"distribution"`` parameter has no control of its own: it is the editor button
+next to its owner choice (see ``distribution_editor``), and its value is the
+``data`` of the editor's ``PLAN`` store, read with ``collect`` like any other.
 """
 
 from __future__ import annotations
 
-import re
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
@@ -18,26 +21,10 @@ import dash_bootstrap_components as dbc
 from dash import dcc, html
 
 from ...core.parameters import Parameter
-from .common import icon
+from .common import icon, symbol  # noqa: F401  (symbol is re-exported)
+from .distribution_editor import distribution_editor
 
-GREEK = {
-    "lambda": "λ", "varepsilon": "ε", "epsilon": "ε", "mu": "μ", "gamma": "γ", "beta": "β",
-    "theta": "θ", "varphi": "φ", "rho": "ρ",
-}
 SLIDER_MAX_TICKS = 20
-# base, then one subscript: either braced (``p_{in}``) or a single run of letters/digits (``x_i(0)``)
-_SUBSCRIPT = re.compile(r"^(.*?)_(\{[^}]*\}|[A-Za-z0-9]+)(.*)$")
-
-
-def symbol(latex: str) -> html.Span:
-    """Render a simple LaTeX symbol (Greek letters, one subscript) without MathJax."""
-    if not latex:
-        return html.Span()
-    match = _SUBSCRIPT.match(latex)
-    base, sub, rest = match.groups() if match else (latex, "", "")
-    base = re.sub(r"\\(\w+)", lambda m: GREEK.get(m.group(1), m.group(1)), base)
-    return html.Span([base, html.Sub(sub.strip("{}")) if sub else None, rest or None],
-                     className="param-symbol")
 
 
 def _input(param: Parameter, value: Any, component_id: str | dict) -> Any:
@@ -94,19 +81,24 @@ def help_line(text: Any, info: list | None = None, className: str = "") -> html.
     return html.Div([text, *(info or [])], className=f"param-help help-line {className}".strip())
 
 
-def parameter_control(param: Parameter, value: Any, component_id: str | dict) -> html.Div:
+def parameter_control(param: Parameter, value: Any, component_id: str | dict,
+                      addon: Any = None) -> html.Div:
     """Labelled control with the parameter's symbol and plain-language help.
 
     With a ``hint``, the hint is shown and the full ``help`` is in the info popover;
-    without one, ``help`` itself is shown.
+    without one, ``help`` itself is shown. ``addon`` is placed right of the input.
     """
     info = (info_button(info_id(component_id), param.label, param.help)
             if param.hint and param.help else None)
     text = param.hint or param.help
+    control = _input(param, value, component_id)
+    if addon is not None:
+        control = html.Div([html.Div(control, className="control-main"), addon],
+                           className="control-with-addon")
     return html.Div(
         [
             label_row([param.label, " ", symbol(param.symbol)], info),
-            _input(param, value, component_id),
+            control,
             help_line(text) if text else None,
         ],
         className="param-control",
@@ -115,8 +107,22 @@ def parameter_control(param: Parameter, value: Any, component_id: str | dict) ->
 
 def parameter_controls(parameters: Iterable[Parameter], values: Mapping[str, Any],
                        group: str) -> list:
-    return [parameter_control(p, values.get(p.key, p.default), {"type": group, "key": p.key})
-            for p in parameters]
+    """Controls of ``parameters``; a ``"distribution"`` one becomes the editor of its owner."""
+    parameters = list(parameters)
+    owned = {p.owner: p for p in parameters if p.kind == "distribution"}
+    controls = []
+    for p in parameters:
+        if p.kind == "distribution":
+            if p.owner not in {q.key for q in parameters}:
+                raise ValueError(f"The distribution parameter '{p.key}' needs its owner "
+                                 f"'{p.owner}' among the parameters shown.")
+            continue
+        editor = owned.get(p.key)
+        addon = (distribution_editor(editor, values.get(editor.key, editor.default), group,
+                                     axis_label=p.label) if editor else None)
+        controls.append(parameter_control(p, values.get(p.key, p.default),
+                                          {"type": group, "key": p.key}, addon))
+    return controls
 
 
 def parameter_panel(parameters: Iterable[Parameter], values: Mapping[str, Any], group: str) -> list:

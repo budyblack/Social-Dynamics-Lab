@@ -13,7 +13,7 @@ from dash import ALL, Input, Output, Patch, State, callback, ctx, dcc, html, no_
 from dash.exceptions import PreventUpdate
 
 from ....core.ensemble import BANDS, DEFAULT_BAND, Ensemble, run_ensemble, seed_range, spread
-from ....core.metrics import ALL_UPDATING, METRICS, Metric, metrics_for, summarize
+from ....core.metrics import ALL_UPDATING, Metric, metrics_of, summarize
 from ....core.models import MODELS
 from ....core.roles import ROLES, STUBBORN
 from ....core.scenario import Scenario
@@ -23,7 +23,7 @@ from ... import cyto, figures
 from ...components.common import format_number, stat_tile
 from ...state import RESULTS, CachedRun
 from . import ids
-from .scenario_callbacks import GENERATOR_STATE, explicit_scenario
+from .scenario_callbacks import GENERATOR_STATE, MODEL_PLANS, PLAN_STATE, explicit_scenario
 from .texts import ALL_AGENTS_LABEL
 
 INTEGER_METRICS = {"consensus_time", "learning_time", "clusters"}
@@ -37,6 +37,7 @@ SCENARIO_STATE = dict(
     model=State(ids.MODEL, "value"),
     model_ids=State({"type": ids.MODEL_PARAM, "key": ALL}, "id"),
     model_values=State({"type": ids.MODEL_PARAM, "key": ALL}, "value"),
+    **PLAN_STATE,
     steps=State(ids.STEPS, "value"),
     elements=State(ids.GRAPH, "elements"),
     source=State(ids.NETWORK_SOURCE, "data"),
@@ -59,6 +60,12 @@ def _alert(text: Any, color: str = "danger") -> dbc.Alert:
 def chosen_seeds(scenario: Scenario, mode: str | None, first: Any, last: Any) -> list[int]:
     """The Simulation seed alone, or the range ``first..last`` (``ValueError`` if invalid)."""
     return seed_range(first, last) if mode == "range" else [int(scenario.seed)]
+
+
+def state_index(run: CachedRun, state: Any) -> int:
+    """Observable index chosen in the state picker; 0 (the default one) if it is not valid."""
+    count = len(run.result.model.observable_names())
+    return state if isinstance(state, int) and 0 <= state < count else 0
 
 
 def agent_index(run: CachedRun, agent: str | None) -> int | None:
@@ -91,6 +98,7 @@ def scenario_on_screen(controls: dict[str, Any]) -> tuple[Scenario, list[str], d
         run=Input(ids.RUN, "n_clicks"),
         version=Input(ids.VERSION, "data"),
         model_values=Input({"type": ids.MODEL_PARAM, "key": ALL}, "value"),
+        model_plans=Input(MODEL_PLANS, "data"),
         steps=Input(ids.STEPS, "value"),
         **SEED_INPUTS,
     ),
@@ -99,6 +107,7 @@ def scenario_on_screen(controls: dict[str, Any]) -> tuple[Scenario, list[str], d
         current=State(ids.RESULT, "data"),
         model=State(ids.MODEL, "value"),
         model_ids=State({"type": ids.MODEL_PARAM, "key": ALL}, "id"),
+        model_plan_ids=PLAN_STATE["model_plan_ids"],
         elements=State(ids.GRAPH, "elements"),
         source=State(ids.NETWORK_SOURCE, "data"),
         preset=State(ids.PRESET, "value"),
@@ -181,14 +190,33 @@ def _frame_time(run: CachedRun, frame) -> float:
     Input(ids.SHOW_AGENTS, "value"),
     Input(ids.AGENT, "value"),
     Input(ids.BAND, "value"),
+    Input(ids.STATE, "value"),
     State(ids.FRAME, "value"),
 )
-def plot_trajectories(result, show_lines, agent, band, frame):
+def plot_trajectories(result, show_lines, agent, band, state, frame):
     run = RESULTS.get(result)
     if run is None:
         return figures.empty_figure(EMPTY_MESSAGE)
     return figures.ensemble_trajectories(run.ensemble, show_lines, _frame_time(run, frame), run.node_ids,
-                                         agent_index(run, agent), band if band in BANDS else DEFAULT_BAND)
+                                         agent_index(run, agent), band if band in BANDS else DEFAULT_BAND,
+                                         state_index(run, state))
+
+
+@callback(
+    Output(ids.STATE, "options"),
+    Output(ids.STATE, "value"),
+    Output(ids.STATE_WRAP, "hidden"),
+    Input(ids.RESULT, "data"),
+    State(ids.STATE, "value"),
+)
+def list_states(result, state):
+    """One option per observable of the run's model; shown only when there are several."""
+    run = RESULTS.get(result)
+    if run is None:
+        return [], 0, True
+    names = run.result.model.observable_names()
+    options = [{"label": f"{name} (true)" if k == 0 else name, "value": k} for k, name in enumerate(names)]
+    return options, state_index(run, state), len(names) < 2
 
 
 @callback(
@@ -248,10 +276,12 @@ def move_time_marker(frame, result):
     return patch
 
 
-@callback(Output(ids.DISTRIBUTION, "figure"), Input(ids.RESULT, "data"))
-def plot_distribution(result):
+@callback(Output(ids.DISTRIBUTION, "figure"), Input(ids.RESULT, "data"), Input(ids.STATE, "value"))
+def plot_distribution(result, state):
     run = RESULTS.get(result)
-    return figures.distribution(run.ensemble) if run else figures.empty_figure(EMPTY_MESSAGE)
+    if run is None:
+        return figures.empty_figure(EMPTY_MESSAGE)
+    return figures.distribution(run.ensemble, index=state_index(run, state))
 
 
 def _format_mean(value: float, integer: bool) -> str:
@@ -275,12 +305,20 @@ def _seed_summary(values: np.ndarray, metric: Metric, band: str) -> tuple[str, s
     return _format_mean(float(s.mean), integer), detail
 
 
-def ensemble_metrics(ensemble: Ensemble, band: str) -> list:
-    """Metrics of every run, summarised across seeds (overall tiles and a per-role table)."""
+def _state_note(result: SimulationResult, index: int) -> html.P | None:
+    """Which belief the metrics use, when the model has several (learning models)."""
+    if len(result.model.observable_names()) < 2:
+        return None
+    label = result.model.observable_label_of(index)
+    return html.P(f"Metrics of the {label[0].lower()}{label[1:]}.", className="param-help fw-semibold")
+
+
+def ensemble_metrics(ensemble: Ensemble, band: str, index: int = 0) -> list:
+    """Metrics of every run on observable ``index``, summarised across seeds."""
     reference = ensemble.reference
     groups = [g for g in reference.population.groups() if g != STUBBORN]
-    table = ensemble.metric_table([ALL_UPDATING, *groups])
-    metrics = metrics_for(reference.model.observable_kind)
+    table = ensemble.metric_table([ALL_UPDATING, *groups], index)
+    metrics = metrics_of(reference, index)
     band_label = BANDS[band][0]
 
     def summary(group: str, metric: Metric) -> tuple[str, str]:
@@ -301,6 +339,7 @@ def ensemble_metrics(ensemble: Ensemble, band: str) -> list:
             cells.append(html.Td(mean, title=f"{band_label}: {detail}"))
         rows.append(html.Tr([html.Td(m.label)] + cells))
     return [
+        _state_note(reference, index),
         html.P(f"Each metric is computed over all non-stubborn agents in every run, then summarised "
                f"over {figures.seed_text(ensemble.seeds)}: the tile shows the mean over the runs "
                f"where it has a value, and its help the band ({band_label.lower()}) and the median. "
@@ -311,20 +350,22 @@ def ensemble_metrics(ensemble: Ensemble, band: str) -> list:
     ]
 
 
-@callback(Output(ids.METRICS, "children"), Input(ids.RESULT, "data"), Input(ids.BAND, "value"))
-def show_metrics(result, band):
+@callback(Output(ids.METRICS, "children"), Input(ids.RESULT, "data"), Input(ids.BAND, "value"),
+          Input(ids.STATE, "value"))
+def show_metrics(result, band, state):
     run = RESULTS.get(result)
     if run is None:
         return _missing()
+    index = state_index(run, state)
     if not run.ensemble.is_single:
-        return ensemble_metrics(run.ensemble, band if band in BANDS else DEFAULT_BAND)
+        return ensemble_metrics(run.ensemble, band if band in BANDS else DEFAULT_BAND, index)
     r = run.result
-    overall = summarize(r, ALL_UPDATING)
-    metrics = [METRICS.get(k) for k in overall]
+    overall = summarize(r, ALL_UPDATING, index)
+    metrics = metrics_of(r, index)
     tiles = [stat_tile(m.label, format_number(overall[m.key], m.key in INTEGER_METRICS), m.description)
              for m in metrics]
     groups = [g for g in r.population.groups() if g != STUBBORN]
-    per_group = {g: summarize(r, g) for g in groups}
+    per_group = {g: summarize(r, g, index) for g in groups}
     header = html.Thead(html.Tr([html.Th("Metric")] + [html.Th(ROLES[g].label) for g in groups]))
     rows = html.Tbody([
         html.Tr([html.Td(m.label)] + [
@@ -332,6 +373,7 @@ def show_metrics(result, band):
         ]) for m in metrics
     ])
     return [
+        _state_note(r, index),
         html.P("Computed over all non-stubborn agents. “—” means the condition never held "
                "until the end of the run.", className="param-help"),
         html.Div(tiles, className="stat-grid"),
