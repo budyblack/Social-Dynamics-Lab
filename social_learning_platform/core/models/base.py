@@ -15,7 +15,7 @@ from typing import Any, ClassVar, Literal
 import numpy as np
 
 from ..distributions import DistributionPlan, custom_plans
-from ..parameters import Parameter, resolve
+from ..parameters import LocalParameter, Parameter, resolve
 from ..population import Population
 from ..randomness import DYNAMICS, Streams
 from ..registry import Registry
@@ -50,6 +50,8 @@ class OpinionModel(ABC):
     references: ClassVar[tuple[str, ...]] = ()
     roles: ClassVar[tuple[str, ...]] = (REGULAR, STUBBORN)
     parameters: ClassVar[tuple[Parameter, ...]] = ()
+    # Values single agents or ties can hold instead of the scenario's (set in the inspector).
+    local_parameters: ClassVar[tuple[LocalParameter, ...]] = ()
     observable_label: ClassVar[str] = "Opinion"
     observable_kind: ClassVar[ObservableKind] = "opinion"
 
@@ -58,6 +60,19 @@ class OpinionModel(ABC):
         # Agent groups of every "distribution" parameter in use (its owner choice is Custom).
         self.plans: dict[str, DistributionPlan] = custom_plans(self.parameters, self.params)
         self.validate()
+
+    @classmethod
+    def local_parameters_for(cls, role: str | None) -> tuple[LocalParameter, ...]:
+        """Local parameters an agent of ``role`` can hold; ``None``: those of a tie."""
+        if role is None:
+            return tuple(p for p in cls.local_parameters if p.on_ties)
+        return tuple(p for p in cls.local_parameters if role in p.roles)
+
+    @classmethod
+    def used_values(cls, values: Mapping[str, Any], role: str | None) -> dict[str, Any]:
+        """The entries of ``values`` this model uses for an agent of ``role`` (``None``: a tie)."""
+        keys = {p.key for p in cls.local_parameters_for(role)}
+        return {key: value for key, value in values.items() if key in keys}
 
     def validate(self) -> None:
         """Raise ``ValueError`` on inconsistent parameter combinations."""
@@ -78,6 +93,24 @@ class OpinionModel(ABC):
 
     def prepare(self) -> None:
         """Hook for per-run precomputation (called before ``initial_state``)."""
+
+    def agent_values(self, key: str, default: Any = None) -> np.ndarray:
+        """Value of local parameter ``key`` per agent: ``default`` (the scenario value if
+        ``None``) unless the agent holds its own and its role can hold one."""
+        population = self.population
+        default = self.params[key] if default is None else default
+        values = np.array(np.broadcast_to(default, population.n_agents))
+        roles = next(p.roles for p in self.local_parameters if p.key == key)
+        for agent, local in population.agent_params.items():
+            if key in local and population.roles[agent] in roles:
+                values[agent] = local[key]
+        return values
+
+    def tie_values(self, key: str, ties: np.ndarray) -> np.ndarray:
+        """Value of local parameter ``key`` for each tie ``(source, target)`` of ``ties``."""
+        local = self.population.tie_params
+        return np.array([local.get((int(u), int(v)), {}).get(key, self.params[key]) for u, v in ties],
+                        dtype=float)
 
     def custom_values(self, key: str, *stream: str, target: int | None = None) -> np.ndarray:
         """Values per agent from the agent groups of the ``"distribution"`` parameter ``key``.

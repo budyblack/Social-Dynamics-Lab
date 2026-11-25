@@ -70,6 +70,14 @@ EDGE_WEIGHT_HELP = (f"The trust weight is unnormalised. {WEIGHTING_NOTE} The nor
                     "(so their normalised weights change too). Click Apply to save.")
 REVERSE_HELP = ("Make the tie run the other way, keeping its trust weight. On a two-way tie the two "
                 "directions swap their trust weights.")
+# Own parameter values of the inspected agent or tie, by kind of selection.
+LOCAL_TITLES = {"node": "This agent's own values", "edge": "This tie's own values"}
+LOCAL_HINT = "Empty: the scenario value is used. Click Apply to save."
+LOCAL_SCENARIO_OPTION = "As in the scenario"
+LOCAL_NOTE = ("A value set here replaces the scenario value for this agent or tie only, and stays when "
+              "the scenario settings change. Clear the field to use the scenario value again. Values "
+              "the current model or role does not use are kept on the network and apply again if you "
+              "switch back, but they are not saved in the scenario file.")
 
 # --- Results panel ------------------------------------------------------------------------
 DISTRIBUTION_NOTE = ("Where the opinions of non-stubborn agents concentrate over time (darker = more "

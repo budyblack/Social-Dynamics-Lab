@@ -11,12 +11,12 @@ from collections.abc import Mapping
 from typing import Any
 
 from .distributions import DistributionPlan, custom_plans
-from .models import MODELS
+from .models import MODELS, OpinionModel
 from .network import TOPOLOGIES, WEIGHTINGS
 from .parameters import check_values, required_number, resolve
-from .population import PLACEMENTS
+from .population import PLACEMENTS, Population
 from .registry import Registry
-from .roles import ASSIGNMENT_ORDER
+from .roles import ASSIGNMENT_ORDER, ROLES
 from .scenario import SCENARIO_PARAMETERS, Scenario, build_population, composition_parameter
 
 
@@ -83,5 +83,37 @@ def validate_scenario(scenario: Scenario) -> Scenario:
         except ValueError as error:
             label = next(p.label for p in model.parameters if p.key == key)
             raise ValueError(f"{label}: {error}") from None
-    build_population(scenario, model.roles)  # roles, composition and topology parameters
+    population = build_population(scenario, model.roles)  # roles, composition and topology parameters
+    _check_local_values(scenario, population, model, context)
     return scenario
+
+
+def _check_local(model: type[OpinionModel], values: Any, role: str | None,
+                 context: Mapping[str, Any], where: str) -> None:
+    """Values set on one agent (of ``role``) or one tie (``role`` None) that ``model`` uses."""
+    if not isinstance(values, Mapping):
+        raise ValueError(f"The values set on {where} must be a JSON object.")
+    allowed = {p.key: p for p in model.local_parameters_for(role)}
+    for key, value in values.items():
+        if key not in allowed:
+            raise ValueError(f"'{key}' cannot be set on {where} in this model.")
+        try:
+            allowed[key].check(value, context)
+        except ValueError as error:
+            raise ValueError(f"{where[0].upper()}{where[1:]}: {error}") from None
+
+
+def _check_local_values(scenario: Scenario, population: Population, model: type[OpinionModel],
+                        context: Mapping[str, Any]) -> None:
+    """Values set on single agents and ties: on existing ones, used by the model, in range."""
+    for agent, values in scenario.agent_params.items():
+        if not 0 <= agent < population.n_agents:
+            raise ValueError(f"Values are set on agent {agent}, but the network has "
+                             f"{population.n_agents} agents.")
+        role = population.roles[agent]
+        _check_local(model, values, role, context, f"agent {agent} ({ROLES[role].label.lower()})")
+    ties = {(u, v) for u, v, _ in population.network.edges}
+    for (u, v), values in scenario.tie_params.items():
+        if (u, v) not in ties:
+            raise ValueError(f"Values are set on the tie {u} → {v}, which is not in the network.")
+        _check_local(model, values, None, context, f"the tie {u} → {v}")

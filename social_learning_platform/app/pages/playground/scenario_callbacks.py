@@ -7,7 +7,7 @@ import binascii
 import json
 import math
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from dash import (
@@ -24,7 +24,7 @@ from dash import (
 from dash.exceptions import PreventUpdate
 
 from ....core.distributions import DistributionPlan
-from ....core.models import MODELS
+from ....core.models import MODELS, OpinionModel
 from ....core.network import TOPOLOGIES
 from ....core.parameters import CUSTOM, required_number, resolve
 from ....core.population import role_counts, share_to_count
@@ -106,17 +106,27 @@ def explicit_scenario(controls: dict[str, Any], elements: cyto.Elements) -> tupl
 
     ``n_agents`` is taken from the drawn network (the "Number of agents" control
     only matters for Generate), and roles the model does not support become regular.
+    Only the local values the model uses for each agent's role are kept.
     """
     network, roles, initial, node_ids = cyto.from_elements(elements)
-    allowed = MODELS.get(controls["model"]).roles
+    spec = MODELS.get(controls["model"])
+    roles = [r if r in spec.roles else REGULAR for r in roles]
+    agent_local, tie_local = cyto.local_values(elements)
     placeholder = {**controls, "n_agents": SCENARIO_PARAMETERS["n_agents"].default}
     scenario = generator_scenario(placeholder)
     scenario = scenario.replace(
-        n_agents=network.n_agents, network=network,
-        roles=[r if r in allowed else REGULAR for r in roles], initial_opinions=initial,
+        n_agents=network.n_agents, network=network, roles=roles, initial_opinions=initial,
         model_params=plans_by_index(scenario.model, scenario.model_params, node_ids),
+        agent_params=_used(agent_local, lambda i: roles[i], spec),
+        tie_params=_used(tie_local, lambda _: None, spec),
     )
     return scenario, node_ids
+
+
+def _used(values: dict, role_of: Callable[[Any], str | None], spec: type[OpinionModel]) -> dict:
+    """Local values per agent or tie, reduced to those ``spec`` uses; empty entries dropped."""
+    used = {key: spec.used_values(local, role_of(key)) for key, local in values.items()}
+    return {key: local for key, local in used.items() if local}
 
 
 def plans_by_index(model: str, params: dict[str, Any], node_ids: list[str]) -> dict[str, Any]:

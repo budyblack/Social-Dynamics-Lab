@@ -6,14 +6,19 @@ import math
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from dash import Input, Output, State, callback, ctx, no_update
+import dash_bootstrap_components as dbc
+from dash import ALL, Input, Output, State, callback, ctx, html, no_update
 from dash.exceptions import PreventUpdate
 
+from ....core.models import MODELS
+from ....core.parameters import LocalParameter, resolve
 from ....core.roles import REGULAR, ROLES
 from ... import cyto
 from ...components.common import compact_alert
+from ...components.controls import collect, help_line, info_button, info_id, symbol
 from ...state import RESULTS
 from . import ids
+from .texts import LOCAL_HINT, LOCAL_NOTE, LOCAL_SCENARIO_OPTION, LOCAL_TITLES
 
 SHARE_DIGITS = 6  # normalised weights are shown and compared rounded
 STALE_SELECTION = "The selected agent or tie is no longer in the network: select it again."
@@ -169,6 +174,100 @@ def inspect(tap_node, tap_edge, mode, elements, selection, result, **_triggers):
     else:
         raise PreventUpdate
     return {**view, "message": None}
+
+
+# --- Own parameter values of the inspected agent or tie ---------------------------------------
+
+LOCAL_GROUPS = {"node": (ids.NODE_LOCAL, ids.NODE_LOCAL_PARAM), "edge": (ids.EDGE_LOCAL, ids.EDGE_LOCAL_PARAM)}
+
+
+def model_context(model: str, model_ids: list, model_values: list) -> dict[str, Any]:
+    """Model parameters of the panel, complete (defaults for missing or empty controls)."""
+    values = {k: v for k, v in collect(model_ids or [], model_values or []).items() if v is not None}
+    return resolve(MODELS.get(model).parameters, values)
+
+
+def _choice_key(param: LocalParameter, value: Any, context: dict[str, Any]) -> Any:
+    """Option key whose text is ``value`` (a select returns strings); ``value`` if none is."""
+    return next((key for key, _ in param.options(context) if str(key) == str(value)), value)
+
+
+def _local_control(param: LocalParameter, value: Any, context: dict[str, Any], group: str) -> Any:
+    component_id = {"type": group, "key": param.key}
+    if param.options is not None:
+        options = [{"label": label, "value": str(key)} for key, label in param.options(context)]
+        if value is not None and str(value) not in {o["value"] for o in options}:
+            options.append({"label": f"{value} (not available)", "value": str(value)})
+        return dbc.Select(id=component_id, size="sm", value="" if value is None else str(value),
+                          options=[{"label": LOCAL_SCENARIO_OPTION, "value": ""}, *options])
+    scenario = context.get(param.key)
+    placeholder = f"{scenario:g} (scenario)" if isinstance(scenario, (int, float)) else "scenario"
+    # no min/max: an out-of-range value must reach the server and be reported
+    return dbc.Input(id=component_id, type="number", step="any", size="sm", value=value,
+                     placeholder=placeholder)
+
+
+def local_fields(kind: str, params: tuple[LocalParameter, ...], local: dict[str, Any],
+                 context: dict[str, Any]) -> list:
+    """Fields for the own values ``local`` of the inspected agent or tie (none if ``params`` is empty)."""
+    if not params:
+        return []
+    container, group = LOCAL_GROUPS[kind]
+    columns = [
+        dbc.Col([dbc.Label([p.parameter.label, " ", symbol(p.parameter.symbol)], className="param-label"),
+                 _local_control(p, local.get(p.key), context, group)], xs=6)
+        for p in params
+    ]
+    note = [html.P(LOCAL_NOTE), *(html.P([html.Strong(p.parameter.label), ": ", p.parameter.help])
+                                  for p in params)]
+    return [
+        html.Div(LOCAL_TITLES[kind], className="local-title"),
+        dbc.Row(columns, className="g-2"),
+        help_line(LOCAL_HINT, info_button(info_id(container), "own values", note)),
+    ]
+
+
+def read_local(params: tuple[LocalParameter, ...], field_ids: list, values: list,
+               context: dict[str, Any], current: dict[str, Any]) -> dict[str, Any]:
+    """``current`` updated with the fields shown for ``params``; an empty field removes its value.
+
+    Raises ``ValueError`` naming the field if a value is not accepted.
+    """
+    shown = {p.key: p for p in params}
+    updated = dict(current or {})
+    for key, value in collect(field_ids or [], values or []).items():
+        param = shown.get(key)
+        if param is None:
+            continue
+        if value is None or value == "":
+            updated.pop(key, None)
+            continue
+        if param.options is not None:
+            value = _choice_key(param, value, context)
+        updated[key] = param.check(value, context)
+    return updated
+
+
+@callback(
+    Output(ids.NODE_LOCAL, "children"),
+    Output(ids.EDGE_LOCAL, "children"),
+    Input(ids.SELECTION, "data"),
+    Input(ids.NODE_ROLE, "value"),
+    Input(ids.MODEL, "value"),
+    Input({"type": ids.MODEL_PARAM, "key": ALL}, "value"),
+    State({"type": ids.MODEL_PARAM, "key": ALL}, "id"),
+    State(ids.GRAPH, "elements"),
+)
+def show_local_fields(selection, role, model, model_values, model_ids, elements):
+    """Fields for the own values the model lets the inspected agent (in the chosen role) or tie hold."""
+    element = find_element(elements or [], (selection or {}).get("id"))
+    if element is None:
+        return [], []
+    spec, context = MODELS.get(model), model_context(model, model_ids, model_values)
+    local = element["data"].get(cyto.LOCAL) or {}
+    if cyto.is_node(element):
+        return local_fields("node", spec.local_parameters_for(role or REGULAR), local, context), []
+    return [], local_fields("edge", spec.local_parameters_for(None), local, context)
 
 
 def _valid_weight(value: Any) -> bool:

@@ -8,13 +8,14 @@ log-probabilities so that vanishing beliefs do not underflow.
 
 from __future__ import annotations
 
+import dataclasses
 from collections.abc import Mapping
 from typing import Any, ClassVar
 
 import numpy as np
 
 from ..distributions import LAYOUTS, Component, Domain, Layout, Mode
-from ..parameters import CUSTOM, Parameter
+from ..parameters import CUSTOM, LocalParameter, Parameter
 from ..randomness import ATTACK, INITIAL
 from ..roles import INFORMED, MISINFORMED, REGULAR, STUBBORN
 from .base import MODELS, Family, OpinionModel
@@ -74,7 +75,8 @@ WORLD_DESCRIPTION = r"""
         none. Every agent knows the likelihood $\ell(\omega\mid\theta)$, the probability of signal
         $\omega$ when the state is $\theta$. It equals the *accuracy* $a$ when $\omega$ points at
         $\theta$ and $(1-a)/(m-1)$ otherwise. *Regular* agents receive no signals ($p_i = 0$) and learn
-        only from their neighbours.
+        only from their neighbours. The inspector can give a single agent that receives signals its
+        own accuracy $a_i$ and frequency $p_i$.
         """
 
 ADDED_ROLES = r"""
@@ -85,7 +87,8 @@ ADDED_ROLES = r"""
         *stubborn* agent receives no signals and never updates. It keeps a belief $c$, its
         *conviction*, on its target and $(1-c)/(d-1)$ on each other state, $\theta^\ast$ included. The
         target is $\theta^1$ for all of them ("same" attack) or a wrong state drawn uniformly at random
-        for each one ("distributed"). The results above do not cover either role. Misinformed agents
+        for each one ("distributed"), unless the inspector gives an agent its own target. The
+        results above do not cover either role. Misinformed agents
         break the assumption that every signal comes from the true state, and a stubborn agent listens
         to nobody, so the network is no longer strongly connected.
         """
@@ -207,31 +210,38 @@ INITIAL_GROUPS = Parameter(
          "distribution, the Random option (random split).",
 )
 
+ACCURACY = Parameter(
+    "accuracy", "Signal accuracy", "float", 0.7, symbol="a", minimum=0.01, maximum=0.99, step=0.01,
+    hint="Probability that a signal points at the state that generated it.",
+    help="Probability that a signal points at the state that generated it. The other m − 1 "
+         "signal values share 1 − a equally. Signals carry no information only when a = 1/m. "
+         "Below 1/m they are still informative: agents know the likelihood, so a signal pointing "
+         "at a state is then evidence against it. The same for every agent, unless an informed "
+         "or misinformed agent is given its own value in the inspector.",
+)
+
 WORLD_PARAMETERS = (
     N_STATES,
     Parameter("n_signals", "Number of signals", "int", 2, symbol="m", minimum=2, maximum=8, step=1,
               hint="How many distinct signal values exist (at least one per state).",
               help="How many distinct signal values exist (at least one per state). "
                    "Values beyond the d-th point at no state."),
-    Parameter("accuracy", "Signal accuracy", "float", 0.7, symbol="a", minimum=0.01,
-              maximum=0.99, step=0.01,
-              hint="Probability that a signal points at the state that generated it.",
-              help="Probability that a signal points at the state that generated it. The other "
-                   "m − 1 signal values share 1 − a equally. Signals carry no information only "
-                   "when a = 1/m. Below 1/m they are still informative: agents know the "
-                   "likelihood, so a signal pointing at a state is then evidence against it."),
+    ACCURACY,
 )
 
+P_INFORMED = Parameter(
+    "p_informed", "Signal frequency (informed)", "float", 1.0, symbol="p_I",
+    minimum=0.0, maximum=1.0, step=0.01, section="agents", role=INFORMED,
+    help="Probability that an informed agent receives a signal at a given step.",
+)
+P_MISINFORMED = Parameter(
+    "p_misinformed", "Signal frequency (misinformed)", "float", 1.0, symbol="p_M",
+    minimum=0.0, maximum=1.0, step=0.01, section="agents", role=MISINFORMED,
+    help="Probability that a misinformed agent receives a (misleading) signal at a given step.",
+)
 AGENT_PARAMETERS = (
-    Parameter("p_informed", "Signal frequency (informed)", "float", 1.0, symbol="p_I",
-              minimum=0.0, maximum=1.0, step=0.01,
-              section="agents", role=INFORMED,
-              help="Probability that an informed agent receives a signal at a given step."),
-    Parameter("p_misinformed", "Signal frequency (misinformed)", "float", 1.0, symbol="p_M",
-              minimum=0.0, maximum=1.0, step=0.01,
-              section="agents", role=MISINFORMED,
-              help="Probability that a misinformed agent receives a (misleading) signal "
-                   "at a given step."),
+    P_INFORMED,
+    P_MISINFORMED,
     Parameter("conviction", "Stubborn conviction", "float", 0.8, symbol="c", minimum=0.01,
               maximum=0.99, step=0.01,
               section="agents", role=STUBBORN,
@@ -246,7 +256,35 @@ AGENT_PARAMETERS = (
               hint="Which wrong state stubborn and misinformed agents push.",
               help="Which wrong state stubborn and misinformed agents push: θ¹ for everyone, "
                    "or a wrong state drawn uniformly at random for each agent. With d = 2 "
-                   "there is only one wrong state."),
+                   "there is only one wrong state. An agent given its own target in the "
+                   "inspector pushes that state instead."),
+)
+
+
+def wrong_states(context: Mapping[str, Any]) -> tuple[tuple[int, str], ...]:
+    """The wrong states θ¹ … θ^(d−1) for the number of states in ``context``."""
+    return tuple((k, state_label(k)) for k in range(1, N_STATES.coerce(context.get("n_states"))))
+
+
+def _signal_frequency(param: Parameter, role: str) -> LocalParameter:
+    return LocalParameter(dataclasses.replace(
+        param, label="Signal frequency", symbol="p_i", hint="",
+        help="Probability that this agent receives a signal at a given step."), (role,))
+
+
+LOCAL_PARAMETERS = (
+    LocalParameter(dataclasses.replace(
+        ACCURACY, symbol="a_i", hint="",
+        help="Probability that a signal this agent receives points at the state that generated "
+             "it. The agent interprets its signals with this accuracy."), (INFORMED, MISINFORMED)),
+    _signal_frequency(P_INFORMED, INFORMED),
+    _signal_frequency(P_MISINFORMED, MISINFORMED),
+    LocalParameter(
+        Parameter("target", "Target wrong state", "int", 1, symbol="s_i", minimum=1,
+                  maximum=N_STATES.maximum - 1, step=1,
+                  help="Wrong state this agent pushes: misinformed agents receive signals "
+                       "generated by it, stubborn agents put their conviction on it."),
+        (MISINFORMED, STUBBORN), options=wrong_states),
 )
 
 
@@ -259,6 +297,7 @@ class SocialLearningModel(OpinionModel):
     observable_kind = "belief"
     parameters: ClassVar[tuple[Parameter, ...]] = (
         *WORLD_PARAMETERS, INITIAL_BELIEFS, INITIAL_GROUPS, *AGENT_PARAMETERS)
+    local_parameters: ClassVar[tuple[LocalParameter, ...]] = LOCAL_PARAMETERS
 
     def validate(self) -> None:
         d = self.params["n_states"]
@@ -282,15 +321,22 @@ class SocialLearningModel(OpinionModel):
             self.targets[targeted] = wrong[targeted]
         else:
             self.targets[targeted] = 1
+        self.targets = self.agent_values("target", self.targets)
+        if self.targets.max(initial=0) >= d:
+            agent = int(self.targets.argmax())
+            raise ValueError(f"Agent {agent} targets {state_label(int(self.targets[agent]))}, but "
+                             f"with d = {d} the wrong states are θ¹ to {state_label(d - 1)}.")
 
         receives = (roles == INFORMED) | (roles == MISINFORMED)
+        accuracy = self.agent_values("accuracy")
         self.likelihoods = np.full((n, d, m), 1.0 / m)
-        self.likelihoods[receives] = anchored_likelihood(d, m, self.params["accuracy"])
+        for agent in np.flatnonzero(receives):
+            self.likelihoods[agent] = anchored_likelihood(d, m, accuracy[agent])
         self.log_likelihoods = np.log(self.likelihoods)
         self.source_states = np.where(roles == MISINFORMED, self.targets, TRUE_STATE)
         self.arrival_probs = np.select(
             [roles == INFORMED, roles == MISINFORMED],
-            [self.params["p_informed"], self.params["p_misinformed"]],
+            [self.agent_values("p_informed"), self.agent_values("p_misinformed")],
             default=0.0,
         )
 
@@ -394,7 +440,8 @@ class LinearSocialLearning(SocialLearningModel):
         Here informed agents receive one with probability $p_I$ and regular agents never do. Both
         cases fit the paper's framework, which allows uninformative signals: a step without a signal
         works like a signal that is equally likely in every state. Using one likelihood with accuracy
-        $a$ for everyone is a special case of the paper's signal structures, and building the weights
+        $a$ for everyone, or an agent's own $a_i$, is a special case of the paper's signal structures,
+        which may differ between agents. Building the weights
         from a network, trust and self-confidence is this platform's choice. Regular agents with
         self-confidence 0 are allowed (they only average their neighbours), but they fall outside
         assumption (b).
@@ -513,8 +560,9 @@ class LogLinearSocialLearning(SocialLearningModel):
         some agents stay uncertain forever (Prop. 1). Neither result covers the values in between.
 
         **Beyond the original model.** As with the linear rule, informed agents receive signals with
-        probability $p_I$, regular agents receive none, everyone uses one likelihood with accuracy $a$,
-        and the weights come from a network, trust and self-confidence. These choices fit Molavi et
+        probability $p_I$, regular agents receive none, everyone uses one likelihood with accuracy $a$
+        (or an agent's own $a_i$ and $p_i$), and the weights come from a network, trust and
+        self-confidence. These choices fit Molavi et
         al.'s framework: a missing signal is equally likely in every state, which is why $h$ carries
         the factor $p_i$. Regular agents with self-confidence 0 are allowed here but fall outside the
         theorems, which need positive self-weights.

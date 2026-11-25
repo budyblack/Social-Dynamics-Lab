@@ -198,7 +198,8 @@ def _base_scenario(source: str, preset: str, fixed: bool, session: dict | None) 
         scenario = Scenario.from_dict(session["scenario"])
         if fixed:
             return scenario, "Your last playground run, with its edited network kept fixed."
-        return (scenario.replace(network=None, roles=None, initial_opinions={}),
+        return (scenario.replace(network=None, roles=None, initial_opinions={}, agent_params={},
+                                 tie_params={}),
                 "Your last playground run. Networks are re-generated from its topology for every run.")
     note = "" if source == "preset" else "No playground run yet; using a guided example. "
     chosen = PRESETS.get(preset)

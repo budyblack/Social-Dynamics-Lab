@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import dataclasses
 from typing import ClassVar
 
 import numpy as np
 
-from ..parameters import CUSTOM, Parameter
+from ..parameters import CUSTOM, LocalParameter, Parameter
 from ..randomness import INITIAL
-from ..roles import STUBBORN
+from ..roles import REGULAR, STUBBORN
 from .base import MODELS, Family, OpinionModel
 
 FAMILY = Family(
@@ -108,6 +109,11 @@ class ScalarOpinionModel(OpinionModel):
         return new
 
 
+def _local(param: Parameter, symbol: str, text: str, roles: tuple[str, ...] = (REGULAR,)) -> LocalParameter:
+    """``param`` as a value of one agent (non-stubborn by default) or, with no roles, of one tie."""
+    return LocalParameter(dataclasses.replace(param, symbol=symbol, help=text, hint=""), roles)
+
+
 PROSKURNIKOV_TEMPO = (
     "Proskurnikov, A. V., & Tempo, R. (2017). A tutorial on modeling and analysis of dynamic "
     "social networks. Part I. *Annual Reviews in Control*, 43, 65–79. "
@@ -117,6 +123,17 @@ DEFFUANT_2000 = (
     "Deffuant, G., Neau, D., Amblard, F., & Weisbuch, G. (2000). Mixing beliefs among "
     "interacting agents. *Advances in Complex Systems*, 3(1–4), 87–98. "
     "https://doi.org/10.1142/S0219525900000078"
+)
+
+SUSCEPTIBILITY = Parameter(
+    "susceptibility", "Susceptibility", "float", 0.8, symbol="\\lambda",
+    minimum=0.0, maximum=1.0, step=0.01,
+    hint="Share of each update taken from the social average. The rest pulls back to "
+         "the initial opinion.",
+    help="Share of each update that comes from the weighted average of the current "
+         "opinions (the agent's own and those of the agents it listens to). The rest pulls "
+         "the agent back to its initial opinion. The same for every non-stubborn agent, unless "
+         "an agent is given its own value in the inspector.",
 )
 
 
@@ -229,7 +246,8 @@ class FriedkinJohnsen(ScalarOpinionModel):
         trust weights and self-confidence. The paper lets the
         weight of the initial opinion be a separate number, here it is $1 - \lambda$, one of the
         cases the paper considers, so opinions stay between 0 and 1. The susceptibility is the same
-        for every agent, as in 1990, and does not depend on self-confidence. Friedkin and Johnsen's
+        for every agent, as in 1990, unless an agent is given its own $\lambda_i$ in the inspector.
+        It does not depend on self-confidence. Friedkin and Johnsen's
         later work lets it differ between agents and ties it to self-confidence,
         $1 - \lambda_i = w_{ii}$ (Proskurnikov & Tempo 2017, Sect. 6). Here stubborn agents act as agents with
         $\lambda_i = 0$, and with $\Lambda = \mathrm{diag}(\lambda_i)$ opinions settle at
@@ -239,8 +257,9 @@ class FriedkinJohnsen(ScalarOpinionModel):
         $$
 
         whenever every agent has $\lambda_i < 1$ or listens, directly or through others, to an agent
-        that does (Proskurnikov & Tempo 2017, Cor. 22). This always holds for $\lambda < 1$. For
-        $\lambda = 1$ everyone must listen, directly or through others, to a stubborn agent.
+        that does (Proskurnikov & Tempo 2017, Cor. 22). This always holds when every
+        $\lambda_i < 1$. If every non-stubborn agent has $\lambda_i = 1$, everyone must listen,
+        directly or through others, to a stubborn agent.
         """
     insights = (
         r"Change the susceptibility on *Small world* with 30 agents and uniform initial opinions. "
@@ -263,21 +282,18 @@ class FriedkinJohnsen(ScalarOpinionModel):
         "39, 12–13. https://doi.org/10.1016/j.socnet.2014.03.008",
         PROSKURNIKOV_TEMPO,
     )
-    parameters = (
-        Parameter(
-            "susceptibility", "Susceptibility", "float", 0.8, symbol="\\lambda",
-            minimum=0.0, maximum=1.0, step=0.01,
-            hint="Share of each update taken from the social average. The rest pulls back to "
-                 "the initial opinion.",
-            help="Share of each update that comes from the weighted average of the current "
-                 "opinions (the agent's own and those of the agents it listens to). The rest pulls "
-                 "the agent back to its initial opinion. The same for every non-stubborn agent.",
-        ),
-        *SCALAR_PARAMETERS,
+    parameters = (SUSCEPTIBILITY, *SCALAR_PARAMETERS)
+    local_parameters = (
+        _local(SUSCEPTIBILITY, "\\lambda_i",
+               "Share of this agent's update that comes from the weighted average of the current "
+               "opinions. The rest pulls it back to its initial opinion."),
     )
 
+    def prepare(self) -> None:
+        self.susceptibility = self.agent_values("susceptibility")
+
     def step(self, state: np.ndarray, t: int) -> np.ndarray:
-        lam = self.params["susceptibility"]
+        lam = self.susceptibility
         new = lam * (self.weights @ state) + (1.0 - lam) * self.x0
         return self._freeze_stubborn(state, new)
 
@@ -287,8 +303,28 @@ def _epsilon(comparison: str) -> Parameter:
         "epsilon", "Confidence bound", "float", 0.2, symbol="\\varepsilon",
         minimum=0.01, maximum=1.0, step=0.01,
         help=f"An agent is only influenced by agents it listens to whose opinion differs from its "
-             f"own by {comparison}.",
+             f"own by {comparison}. The same for every agent, unless an agent is given its own "
+             f"value in the inspector.",
     )
+
+
+def _local_epsilon(param: Parameter, comparison: str) -> LocalParameter:
+    return _local(param, "\\varepsilon_i",
+                  f"This agent is only influenced by agents it listens to whose opinion differs "
+                  f"from its own by {comparison}.")
+
+
+HK_EPSILON = _epsilon("at most this amount")
+DEFFUANT_EPSILON = _epsilon("less than this amount")
+DEFFUANT_MU = Parameter(
+    "mu", "Convergence parameter", "float", 0.3, symbol="\\mu", minimum=0.01, maximum=0.5,
+    step=0.01,
+    hint="Fraction of the opinion gap each moving agent closes when two agents meet.",
+    help="Fraction of the opinion gap that each moving agent closes in a meeting where the two "
+         "opinions differ by less than ε. With 0.5 on a two-way tie the two agents meet in the "
+         "middle. On a one-way tie only the listener moves. The same for every tie, unless a tie "
+         "is given its own value in the inspector.",
+)
 
 
 @MODELS.register
@@ -327,7 +363,8 @@ class HegselmannKrause(ScalarOpinionModel):
         **Beyond the original model.** On a *Complete* network with equal trust and $s = 1$ the rule
         above is exactly the original one. Limiting each agent to those it listens to follows
         Fortunato (2005), who uses networks with two-way ties, plain averages and agents updated one
-        at a time. One-way ties, unequal trust and stubborn agents, who keep their opinion and pull
+        at a time. One-way ties, unequal trust, agents with their own confidence bound
+        $\varepsilon_i$ (set in the inspector) and stubborn agents, who keep their opinion and pull
         only agents within $\varepsilon$ of it, are this platform's additions, and the results above
         are not proved for them. The papers above start from uniformly random opinions, or evenly
         spaced ones in some of Hegselmann & Krause's runs.
@@ -352,10 +389,15 @@ class HegselmannKrause(ScalarOpinionModel):
         "*International Journal of Modern Physics C*, 18(12), 1819–1838. "
         "https://doi.org/10.1142/S0129183107011789",
     )
-    parameters = (_epsilon("at most this amount"), *SCALAR_PARAMETERS)
+    parameters = (HK_EPSILON, *SCALAR_PARAMETERS)
+    local_parameters = (_local_epsilon(HK_EPSILON, "at most this amount"),)
+
+    def prepare(self) -> None:
+        self.epsilon = self.agent_values("epsilon")
 
     def step(self, state: np.ndarray, t: int) -> np.ndarray:
-        close = np.abs(state[:, None] - state[None, :]) <= self.params["epsilon"]
+        # Row i compares with agent i's own bound.
+        close = np.abs(state[:, None] - state[None, :]) <= self.epsilon[:, None]
         trust = self.weights * close
         totals = trust.sum(axis=1)
         new = np.where(totals > 0, trust @ state / np.where(totals > 0, totals, 1.0), state)
@@ -403,7 +445,10 @@ class Deffuant(ScalarOpinionModel):
         meetings). Trust weights and self-confidence play no role: only who is tied to whom
         matters. Stubborn agents, who never move but still pull agents within $\varepsilon$ of
         them, are this platform's addition, and so are the camp and centrist initial
-        distributions (the papers above start from uniform opinions).
+        distributions (the papers above start from uniform opinions). The inspector can also give
+        an agent its own bound $\varepsilon_i$, which decides whether that agent moves in a
+        meeting, and a tie its own $\mu_{ij}$. The results above use one $\varepsilon$ and one
+        $\mu$ for everyone.
         """
     insights = (
         r"On *Complete* with 100 agents, uniform initial opinions and $\mu = 0.3$, "
@@ -427,18 +472,12 @@ class Deffuant(ScalarOpinionModel):
         "opinion dynamics of Deffuant et al. *International Journal of Modern Physics C*, 15(9), "
         "1301–1307. https://doi.org/10.1142/S0129183104006728",
     )
-    parameters = (
-        _epsilon("less than this amount"),
-        Parameter(
-            "mu", "Convergence parameter", "float", 0.3, symbol="\\mu", minimum=0.01, maximum=0.5,
-            step=0.01,
-            hint="Fraction of the opinion gap each moving agent closes when two agents meet.",
-            help="Fraction of the opinion gap that each moving agent closes in a meeting "
-                            "where the two opinions differ by less than ε. With 0.5 on a two-way "
-                            "tie the two agents meet in the middle. On a one-way tie only the "
-                            "listener moves.",
-        ),
-        *SCALAR_PARAMETERS,
+    parameters = (DEFFUANT_EPSILON, DEFFUANT_MU, *SCALAR_PARAMETERS)
+    local_parameters = (
+        _local_epsilon(DEFFUANT_EPSILON, "less than this amount"),
+        _local(DEFFUANT_MU, "\\mu_{ij}",
+               "Fraction of the opinion gap that the listener closes when it meets the speaker "
+               "through this tie. On a two-way tie each direction has its own value.", roles=()),
     )
 
     def prepare(self) -> None:
@@ -446,21 +485,24 @@ class Deffuant(ScalarOpinionModel):
         pairs = set(edges)
         self.edges = np.array(edges, dtype=int).reshape(-1, 2)
         self.mutual = np.array([(v, u) in pairs for u, v in edges], dtype=bool)
+        self.epsilon = self.agent_values("epsilon")
+        # μ of each tie, and of the opposite tie (used when the speaker moves too).
+        self.mu = self.tie_values("mu", self.edges)
+        self.mu_back = self.tie_values("mu", self.edges[:, ::-1])
 
     def step(self, state: np.ndarray, t: int) -> np.ndarray:
         new = state.copy()
         if not len(self.edges):
             return new
-        eps, mu = self.params["epsilon"], self.params["mu"]
         # One uniform per meeting mapped to a tie: a fixed number of draws per step.
         draws = self.rng.random(self.population.n_agents)
         picks = np.minimum((draws * len(self.edges)).astype(int), len(self.edges) - 1)
-        for (speaker, listener), mutual in zip(self.edges[picks], self.mutual[picks]):
+        for pick in picks:
+            speaker, listener = self.edges[pick]
             gap = new[speaker] - new[listener]
-            if abs(gap) >= eps:
-                continue
-            if not self.stubborn[listener]:
-                new[listener] += mu * gap
-            if mutual and not self.stubborn[speaker]:
-                new[speaker] -= mu * gap
+            # Each agent moves only if the gap is within its own bound.
+            if abs(gap) < self.epsilon[listener] and not self.stubborn[listener]:
+                new[listener] += self.mu[pick] * gap
+            if self.mutual[pick] and abs(gap) < self.epsilon[speaker] and not self.stubborn[speaker]:
+                new[speaker] -= self.mu_back[pick] * gap
         return new

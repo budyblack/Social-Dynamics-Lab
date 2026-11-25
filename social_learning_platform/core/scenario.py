@@ -75,6 +75,9 @@ class Scenario:
     network: Network | None = None
     roles: list[str] | None = None
     initial_opinions: dict[int, float] = field(default_factory=dict)
+    # Local parameter values set by hand: per agent index, and per tie (source, target).
+    agent_params: dict[int, dict[str, Any]] = field(default_factory=dict)
+    tie_params: dict[tuple[int, int], dict[str, Any]] = field(default_factory=dict)
 
     @property
     def is_explicit(self) -> bool:
@@ -101,6 +104,8 @@ class Scenario:
         data = dataclasses.asdict(self)
         data["network"] = self.network.to_dict() if self.network else None
         data["initial_opinions"] = {str(k): v for k, v in self.initial_opinions.items()}
+        data["agent_params"] = {str(k): dict(v) for k, v in self.agent_params.items()}
+        data["tie_params"] = [[u, v, dict(values)] for (u, v), values in self.tie_params.items()]
         return data
 
     @classmethod
@@ -112,6 +117,8 @@ class Scenario:
         values["initial_opinions"] = {
             int(k): float(v) for k, v in (values.get("initial_opinions") or {}).items()
         }
+        values["agent_params"] = {int(k): dict(v) for k, v in (values.get("agent_params") or {}).items()}
+        values["tie_params"] = {(int(u), int(v)): dict(p) for u, v, p in values.get("tie_params") or []}
         return cls(**values)
 
 
@@ -132,5 +139,10 @@ def build_population(scenario: Scenario, allowed_roles: tuple[str, ...]) -> Popu
             scenario.weighting, scenario.self_weight,
         )
         roles = assign_roles(network, scenario.composition, scenario.placement, streams, allowed_roles)
-    overrides = {i: v for i, v in scenario.initial_opinions.items() if 0 <= i < network.n_agents}
-    return Population(network=network, roles=roles, initial_opinions=overrides)
+    n, ties = network.n_agents, {(u, v) for u, v, _ in network.edges}
+    return Population(
+        network=network, roles=roles,
+        initial_opinions={i: v for i, v in scenario.initial_opinions.items() if 0 <= i < n},
+        agent_params={i: v for i, v in scenario.agent_params.items() if 0 <= i < n},
+        tie_params={pair: v for pair, v in scenario.tie_params.items() if pair in ties},
+    )

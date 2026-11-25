@@ -21,7 +21,7 @@ uv run pytest                     # test suite
 | Page | Purpose |
 |---|---|
 | **Learn** | Key concepts, a library of models, and one page per model: idea, update rule (LaTeX), parameter glossary, things to try, references, guided examples. |
-| **Playground** | Pick a model or a guided example; generate a network from a topology; **edit it visually** (connect agents, paint roles, delete, edit trust weights, self-confidence and initial opinions); run automatically after every change; play opinions back on the network; inspect trajectories, opinion distribution over time, metrics, and **theory vs simulation**; **repeat a run over a range of seeds** on the same network (mean and quantile band across seeds); plot **one agent** alone by its id; save and load scenarios as JSON. |
+| **Playground** | Pick a model or a guided example; generate a network from a topology; **edit it visually** (connect agents, paint roles, delete, edit trust weights, self-confidence and initial opinions, and give single agents or ties their own model parameters, such as a susceptibility, confidence bound, convergence parameter, signal accuracy, signal frequency or target wrong state); run automatically after every change; play opinions back on the network; inspect trajectories, opinion distribution over time, metrics, and **theory vs simulation**; **repeat a run over a range of seeds** on the same network (mean and quantile band across seeds); plot **one agent** alone by its id; save and load scenarios as JSON. |
 | **Sweep** | Vary one or two parameters over a grid and many seeds; line charts (mean ± std per agent group) or heatmaps; CSV export. |
 
 ## Models

@@ -173,6 +173,7 @@ def _inspector() -> html.Div:
             # no min/max: an out-of-range value must reach the server and be reported, not become "empty"
             dbc.Input(id=ids.NODE_INITIAL, type="number", step="any", size="sm"),
         ], id=ids.NODE_INITIAL_WRAP),
+        html.Div(id=ids.NODE_LOCAL),
         html.Div(id=ids.NODE_INFO, className="param-help mt-2"),
     ], id=ids.NODE_PANEL, hidden=True)
     edge_panel = html.Div([
@@ -186,6 +187,7 @@ def _inspector() -> html.Div:
         ], className="g-2"),
         help_line(WEIGHT_EDIT_HINT, info_button(info_id(ids.EDGE_WEIGHT), "trust weights",
                                                 EDGE_WEIGHT_HELP)),
+        html.Div(id=ids.EDGE_LOCAL),
         dbc.Button([icon("arrow-left-right", "me-1"), "Reverse direction"], id=ids.REVERSE,
                    size="sm", color="secondary", outline=True, className="mt-2", title=REVERSE_HELP),
     ], id=ids.EDGE_PANEL, hidden=True)

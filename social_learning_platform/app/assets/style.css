@@ -110,6 +110,9 @@ body {
 .net-group + .net-group { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 10px; }
 .net-group-label { font-size: 0.7rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em;
                    color: var(--text-muted); margin-bottom: 6px; }
+/* Inspector: own parameter values of the agent or tie, set apart from its network values */
+.local-title { font-size: 0.78rem; font-weight: 600; color: var(--text-secondary);
+               border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; margin-bottom: 4px; }
 .network-status-text .alert { margin-bottom: 0; }
 .network-status-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
 .network-status-actions:not(:has(> span:not([hidden]))) { display: none; }

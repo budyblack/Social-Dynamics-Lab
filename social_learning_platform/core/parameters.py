@@ -10,12 +10,14 @@ values typed by the user or read from a file.
 A ``"distribution"`` parameter holds per-agent values drawn from a distribution
 per group of agents (see ``distributions``). It belongs to a ``"choice"``
 parameter, its ``owner``, and is used when the owner is set to ``CUSTOM``.
+
+A ``LocalParameter`` is a value a single agent or tie holds instead of the scenario's.
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -90,6 +92,41 @@ class Parameter:
         if self.kind == "distribution":
             return f"a distribution per group of agents, on [{self.minimum:g}, {self.maximum:g}]"
         return f"[{self.minimum:g}, {self.maximum:g}]"
+
+
+Options = Callable[[Mapping[str, Any]], tuple[tuple[Any, str], ...]]
+
+
+@dataclass(frozen=True)
+class LocalParameter:
+    """A value one agent or one tie can hold instead of the scenario's (set in the inspector).
+
+    ``parameter`` describes the value; its key is the model parameter it replaces, if any.
+    ``roles`` are the agents that can hold one; a tie parameter has none. ``options``, if
+    set, lists the allowed values given the model parameters.
+    """
+
+    parameter: Parameter
+    roles: tuple[str, ...] = ()
+    options: Options | None = None
+
+    @property
+    def key(self) -> str:
+        return self.parameter.key
+
+    @property
+    def on_ties(self) -> bool:
+        return not self.roles
+
+    def check(self, value: Any, context: Mapping[str, Any]) -> Any:
+        """``value`` if allowed, else ``ValueError`` saying what is accepted."""
+        if self.options is None:
+            return required_number(value, self.parameter)
+        allowed = self.options(context)
+        if value not in [key for key, _ in allowed]:
+            names = ", ".join(label for _, label in allowed)
+            raise ValueError(f"{self.parameter.label}: choose one of {names}.")
+        return value
 
 
 def resolve(parameters: Iterable[Parameter], values: Mapping[str, Any] | None) -> dict[str, Any]:

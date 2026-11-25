@@ -21,6 +21,9 @@ Elements = list[dict[str, Any]]
 # Every node always carries this key (None when unused): Cytoscape merges new node data
 # into an existing node with the same id, so a key that is left out would survive.
 HELD_ROLE = "held_role"
+# Local parameter values set in the inspector, {key: value}; always present, like HELD_ROLE.
+# Values the current model does not use are kept for when a model that uses them is selected.
+LOCAL = "local"
 CANVAS_SCALE = 260.0
 DENSE_EDGE_COUNT = 1500
 LABEL_NODE_LIMIT = 60
@@ -72,21 +75,25 @@ def to_elements(
     roles: list[str],
     positions: Mapping[int, tuple[float, float]],
     initial_opinions: Mapping[int, float] | None = None,
+    agent_params: Mapping[int, dict[str, Any]] | None = None,
+    tie_params: Mapping[tuple[int, int], dict[str, Any]] | None = None,
 ) -> Elements:
-    initial_opinions = initial_opinions or {}
+    initial_opinions, agent_params, tie_params = initial_opinions or {}, agent_params or {}, tie_params or {}
     node_elements = [
         {
             "data": {
                 "id": str(i), "label": str(i), "role": roles[i],
                 "self_weight": network.self_weights[i],
                 "initial": initial_opinions.get(i), HELD_ROLE: None,
+                LOCAL: dict(agent_params.get(i, {})),
             },
             "position": {"x": positions[i][0], "y": positions[i][1]},
         }
         for i in range(network.n_agents)
     ]
     edge_elements = [
-        {"data": {"id": f"{u}>{v}", "source": str(u), "target": str(v), "weight": w}}
+        {"data": {"id": f"{u}>{v}", "source": str(u), "target": str(v), "weight": w,
+                  LOCAL: dict(tie_params.get((u, v), {}))}}
         for u, v, w in network.edges
     ]
     return node_elements + edge_elements
@@ -116,6 +123,17 @@ def from_elements(elements: Elements) -> tuple[Network, list[str], dict[int, flo
     return network, roles, initial, list(index)
 
 
+def local_values(elements: Elements) -> tuple[dict[int, dict[str, Any]], dict[tuple[int, int], dict[str, Any]]]:
+    """Values set on agents (by index, as in ``from_elements``) and on ties (by index pair)."""
+    index = {n["data"]["id"]: i for i, n in enumerate(nodes(elements))}
+    agents = {index[n["data"]["id"]]: dict(n["data"][LOCAL])
+              for n in nodes(elements) if n["data"].get(LOCAL)}
+    ties = {(index[e["data"]["source"]], index[e["data"]["target"]]): dict(e["data"][LOCAL])
+            for e in edges(elements)
+            if e["data"].get(LOCAL) and e["data"]["source"] in index and e["data"]["target"] in index}
+    return agents, ties
+
+
 def positions_of(elements: Elements) -> dict[int, tuple[float, float]]:
     return {
         i: (n["position"]["x"], n["position"]["y"])
@@ -137,7 +155,7 @@ def add_node(elements: Elements, role: str, self_weight: float = 1.0) -> Element
     position = {"x": float(rng.uniform(min(xs), max(xs) + 1)), "y": float(rng.uniform(min(ys), max(ys) + 1))}
     node = {"data": {"id": new_id, "label": new_id, "role": role,
                      "self_weight": float(self_weight), "initial": None,
-                     HELD_ROLE: None},
+                     HELD_ROLE: None, LOCAL: {}},
             "position": position}
     return elements + [node]
 
@@ -152,11 +170,12 @@ def remove(elements: Elements, element_id: str) -> Elements:
     ]
 
 
-def add_edge(elements: Elements, source: str, target: str, mutual: bool, weight: float = 1.0) -> Elements:
+def add_edge(elements: Elements, source: str, target: str, mutual: bool, weight: float = 1.0,
+             local: Mapping[str, Any] | None = None) -> Elements:
     existing = {e["data"]["id"] for e in edges(elements)}
     pairs = [(source, target), (target, source)] if mutual else [(source, target)]
     new = [
-        {"data": {"id": f"{u}>{v}", "source": u, "target": v, "weight": weight}}
+        {"data": {"id": f"{u}>{v}", "source": u, "target": v, "weight": weight, LOCAL: dict(local or {})}}
         for u, v in pairs
         if u != v and f"{u}>{v}" not in existing
     ]
@@ -164,10 +183,10 @@ def add_edge(elements: Elements, source: str, target: str, mutual: bool, weight:
 
 
 def reverse_edge(elements: Elements, edge_id: str) -> Elements:
-    """Make the tie run the other way, keeping its weight.
+    """Make the tie run the other way, keeping its weight and local values.
 
     If the opposite tie already exists (a two-way tie), the two directions swap
-    their weights instead, so no tie is ever lost.
+    their weights and local values instead, so no tie is ever lost.
     """
     by_id = {e["data"]["id"]: e for e in edges(elements)}
     edge = by_id.get(edge_id)
@@ -175,12 +194,13 @@ def reverse_edge(elements: Elements, edge_id: str) -> Elements:
         return elements
     source, target = edge["data"]["source"], edge["data"]["target"]
     opposite = by_id.get(f"{target}>{source}")
+    forward = {"weight": edge["data"]["weight"], LOCAL: edge["data"].get(LOCAL) or {}}
     if opposite is not None:
-        forward, backward = edge["data"]["weight"], opposite["data"]["weight"]
-        swapped = update_data(elements, edge_id, weight=backward)
-        return update_data(swapped, opposite["data"]["id"], weight=forward)
+        backward = {"weight": opposite["data"]["weight"], LOCAL: opposite["data"].get(LOCAL) or {}}
+        swapped = update_data(elements, edge_id, **backward)
+        return update_data(swapped, opposite["data"]["id"], **forward)
     without = remove(elements, edge_id)
-    return add_edge(without, target, source, mutual=False, weight=edge["data"]["weight"])
+    return add_edge(without, target, source, mutual=False, weight=forward["weight"], local=forward[LOCAL])
 
 
 def incoming_trust(elements: Elements, target: str, excluding: str | None = None) -> float:

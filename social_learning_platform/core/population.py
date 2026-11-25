@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import Any
 
 import numpy as np
 
@@ -27,11 +28,17 @@ PLACEMENT_HELP = (
 
 @dataclass
 class Population:
-    """A network together with the role of every agent."""
+    """A network together with the role of every agent.
+
+    ``agent_params`` and ``tie_params`` hold the local parameter values set on single
+    agents (by index) and ties (by ``(source, target)``).
+    """
 
     network: Network
     roles: np.ndarray
     initial_opinions: dict[int, float]
+    agent_params: dict[int, dict[str, Any]] = field(default_factory=dict)
+    tie_params: dict[tuple[int, int], dict[str, Any]] = field(default_factory=dict)
 
     @property
     def n_agents(self) -> int:

@@ -7,7 +7,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from dash import Input, Output, State, callback, ctx, html, no_update
+from dash import ALL, Input, Output, State, callback, ctx, html, no_update
 from dash.exceptions import PreventUpdate
 
 from ....core.models import MODELS
@@ -24,8 +24,10 @@ from .inspector import (
     find_element,
     initial_opinion,
     inspector_view,
+    model_context,
     node_title,
     non_negative,
+    read_local,
 )
 from .scenario_callbacks import (
     GENERATOR_STATE,
@@ -87,7 +89,7 @@ def _elements_for(scenario: Scenario, layout: str, positions: dict | None = None
     else:
         coordinates = cyto.compute_positions(population.network, layout)
     return cyto.to_elements(population.network, list(population.roles), coordinates,
-                            population.initial_opinions)
+                            population.initial_opinions, population.agent_params, population.tie_params)
 
 
 def _fit_layout() -> dict:
@@ -214,6 +216,15 @@ def _tap(req: Request) -> Edit:
     raise PreventUpdate
 
 
+def _local_values(req: Request, element_id: str, role: str | None) -> dict[str, Any]:
+    """Own values of the agent (of ``role``) or tie (``role`` None) after Apply."""
+    kw, prefix = req.kw, "edge" if role is None else "node"
+    context = model_context(kw["model"], kw.get("model_ids"), kw.get("model_values"))
+    current = find_element(req.elements, element_id)["data"].get(cyto.LOCAL) or {}
+    return read_local(MODELS.get(kw["model"]).local_parameters_for(role), kw.get(f"{prefix}_local_ids"),
+                      kw.get(f"{prefix}_local_values"), context, current)
+
+
 def _inspector_command(req: Request) -> Edit:
     """Apply, Delete or Reverse on the inspected agent or tie."""
     kw, selection, elements = req.kw, req.selection, req.elements
@@ -224,17 +235,19 @@ def _inspector_command(req: Request) -> Edit:
     kind, element_id = selection.get("kind"), selection["id"]
     edit = dict(pending=kw["pending"], clear_inspector_message=True)
     if req.trigger == ids.APPLY and kind == "node":
+        role = kw["node_role"] if kw["node_role"] in req.allowed else REGULAR
         elements = cyto.update_data(
             elements, element_id,
-            role=kw["node_role"] if kw["node_role"] in req.allowed else REGULAR,
+            role=role,
             self_weight=non_negative(kw["node_self"], "Self-confidence s"),
             initial=initial_opinion(kw["node_initial"]),
-            **{cyto.HELD_ROLE: None},
+            **{cyto.HELD_ROLE: None, cyto.LOCAL: _local_values(req, element_id, role)},
         )
         return Edit(elements, title=node_title(find_element(elements, element_id)["data"]), **edit)
     if req.trigger == ids.APPLY and kind == "edge":
         weight = non_negative(kw["edge_weight"], "Trust weight")
-        return Edit(cyto.update_data(elements, element_id, weight=weight), **edit)
+        return Edit(cyto.update_data(elements, element_id, weight=weight,
+                                     **{cyto.LOCAL: _local_values(req, element_id, None)}), **edit)
     if req.trigger == ids.DELETE:
         return Edit(cyto.remove(elements, element_id), **edit)
     if req.trigger == ids.REVERSE and kind == "edge":
@@ -338,7 +351,13 @@ def _outputs(edit: Edit, req: Request) -> dict[str, Any]:
         node_role=State(ids.NODE_ROLE, "value"),
         node_self=State(ids.NODE_SELF, "value"),
         node_initial=State(ids.NODE_INITIAL, "value"),
+        node_local_ids=State({"type": ids.NODE_LOCAL_PARAM, "key": ALL}, "id"),
+        node_local_values=State({"type": ids.NODE_LOCAL_PARAM, "key": ALL}, "value"),
         edge_weight=State(ids.EDGE_WEIGHT, "value"),
+        edge_local_ids=State({"type": ids.EDGE_LOCAL_PARAM, "key": ALL}, "id"),
+        edge_local_values=State({"type": ids.EDGE_LOCAL_PARAM, "key": ALL}, "value"),
+        model_ids=State({"type": ids.MODEL_PARAM, "key": ALL}, "id"),
+        model_values=State({"type": ids.MODEL_PARAM, "key": ALL}, "value"),
         topology_ids=GENERATOR_STATE["topology_ids"],
         source=State(ids.NETWORK_SOURCE, "data"),
     ),
