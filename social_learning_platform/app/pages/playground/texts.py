@@ -101,7 +101,7 @@ SEEDS_NOTE = [
     "value is shown. The Distribution tab pools the agents of every run. Theory, the canvas "
     "colouring and the playback show the run of the first seed.",
     "Quantiles use linear interpolation between order statistics (numpy's default, type 7 in "
-    "Hyndman & Fan 1996, The American Statistician 50(4), 361–365).",
+    "Hyndman & Fan 1996, The American Statistician 50(4), 361-365).",
 ]
 AGENT_HELP = ("Type or pick an agent id (as shown on the network) to plot only that agent. With a "
               "range of seeds, the line is its mean over seeds.")

@@ -36,15 +36,15 @@ FAMILY = Family(
 
 JMST_2012 = (
     "Jadbabaie, A., Molavi, P., Sandroni, A., & Tahbaz-Salehi, A. (2012). Non-Bayesian social "
-    "learning. *Games and Economic Behavior, 76*(1), 210–225. https://doi.org/10.1016/j.geb.2012.06.001"
+    "learning. *Games and Economic Behavior, 76*(1), 210-225. https://doi.org/10.1016/j.geb.2012.06.001"
 )
 MTJ_2018 = (
     "Molavi, P., Tahbaz-Salehi, A., & Jadbabaie, A. (2018). A theory of non-Bayesian social "
-    "learning. *Econometrica, 86*(2), 445–490. https://doi.org/10.3982/ECTA14613"
+    "learning. *Econometrica, 86*(2), 445-490. https://doi.org/10.3982/ECTA14613"
 )
 ACFO_2013 = (
     "Acemoglu, D., Como, G., Fagnani, F., & Ozdaglar, A. (2013). Opinion fluctuations and "
-    "disagreement in social networks. *Mathematics of Operations Research, 38*(1), 1–27. "
+    "disagreement in social networks. *Mathematics of Operations Research, 38*(1), 1-27. "
     "https://doi.org/10.1287/moor.1120.0570"
 )
 
@@ -508,7 +508,7 @@ class LogLinearSocialLearning(SocialLearningModel):
         *WORLD_PARAMETERS, INITIAL_BELIEFS, INITIAL_GROUPS, MIXING_DECAY, *AGENT_PARAMETERS)
     description = WORLD_DESCRIPTION + r"""
 
-        **Update rule.** Molavi et al. (2018, eqs. (3)–(4)) replace the arithmetic average with a
+        **Update rule.** Molavi et al. (2018, eqs. (3)-(4)) replace the arithmetic average with a
         weighted geometric mean. Each agent combines its own and its neighbours' beliefs from the
         previous step in this way, then updates the result with Bayes' rule on its new signal, if any:
 
@@ -538,7 +538,7 @@ class LogLinearSocialLearning(SocialLearningModel):
         agent's signals are. It is 0 for regular agents.
 
         Molavi et al. assume a strongly connected network and signals that, taken together, distinguish
-        every pair of states. They also bound the weights (eqs. (8)–(9)), which with constant weights
+        every pair of states. They also bound the weights (eqs. (8)-(9)), which with constant weights
         means that every agent gives positive weight to itself and to its neighbours. Under these
         assumptions every agent learns the true state with probability one (Thm. 4). The total belief
         an agent gives to wrong states vanishes exponentially fast, at the rate

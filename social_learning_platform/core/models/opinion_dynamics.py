@@ -18,7 +18,7 @@ FAMILY = Family(
     description=(
         "Each agent holds one opinion, a number in [0, 1]. Agents only exchange opinions: every "
         "update uses the current opinions of the agent and of those it listens to (and, in "
-        "Friedkin–Johnsen, the agent's own initial opinion). No new information reaches the "
+        "Friedkin-Johnsen, the agent's own initial opinion). No new information reaches the "
         "agents after t = 0, and there is no true state of the world to learn."
     ),
     private_signals=False,
@@ -116,12 +116,12 @@ def _local(param: Parameter, symbol: str, text: str, roles: tuple[str, ...] = (R
 
 PROSKURNIKOV_TEMPO = (
     "Proskurnikov, A. V., & Tempo, R. (2017). A tutorial on modeling and analysis of dynamic "
-    "social networks. Part I. *Annual Reviews in Control*, 43, 65–79. "
+    "social networks. Part I. *Annual Reviews in Control*, 43, 65-79. "
     "https://doi.org/10.1016/j.arcontrol.2017.03.002"
 )
 DEFFUANT_2000 = (
     "Deffuant, G., Neau, D., Amblard, F., & Weisbuch, G. (2000). Mixing beliefs among "
-    "interacting agents. *Advances in Complex Systems*, 3(1–4), 87–98. "
+    "interacting agents. *Advances in Complex Systems*, 3(1-4), 87-98. "
     "https://doi.org/10.1142/S0219525900000078"
 )
 
@@ -198,9 +198,9 @@ class DeGroot(ScalarOpinionModel):
     )
     references = (
         "DeGroot, M. H. (1974). Reaching a consensus. *Journal of the American Statistical "
-        "Association*, 69(345), 118–121. https://doi.org/10.1080/01621459.1974.10480137",
+        "Association*, 69(345), 118-121. https://doi.org/10.1080/01621459.1974.10480137",
         "Golub, B., & Jackson, M. O. (2010). Naïve learning in social networks and the wisdom "
-        "of crowds. *American Economic Journal: Microeconomics*, 2(1), 112–149. "
+        "of crowds. *American Economic Journal: Microeconomics*, 2(1), 112-149. "
         "https://doi.org/10.1257/mic.2.1.112",
         PROSKURNIKOV_TEMPO,
     )
@@ -212,7 +212,7 @@ class DeGroot(ScalarOpinionModel):
 @MODELS.register
 class FriedkinJohnsen(ScalarOpinionModel):
     key = "friedkin_johnsen"
-    name = "Friedkin–Johnsen"
+    name = "Friedkin-Johnsen"
     summary = (
         "Agents average the opinions of those they listen to but stay partly anchored to their "
         "initial opinion."
@@ -276,10 +276,10 @@ class FriedkinJohnsen(ScalarOpinionModel):
     )
     references = (
         "Friedkin, N. E., & Johnsen, E. C. (1990). Social influence and opinions. "
-        "*Journal of Mathematical Sociology*, 15(3–4), 193–206. "
+        "*Journal of Mathematical Sociology*, 15(3-4), 193-206. "
         "https://doi.org/10.1080/0022250X.1990.9990069",
         "Friedkin, N. E., & Johnsen, E. C. (2014). Two steps to obfuscation. *Social Networks*, "
-        "39, 12–13. https://doi.org/10.1016/j.socnet.2014.03.008",
+        "39, 12-13. https://doi.org/10.1016/j.socnet.2014.03.008",
         PROSKURNIKOV_TEMPO,
     )
     parameters = (SUSCEPTIBILITY, *SCALAR_PARAMETERS)
@@ -330,7 +330,7 @@ DEFFUANT_MU = Parameter(
 @MODELS.register
 class HegselmannKrause(ScalarOpinionModel):
     key = "hegselmann_krause"
-    name = "Hegselmann–Krause (bounded confidence)"
+    name = "Hegselmann-Krause (bounded confidence)"
     summary = "Agents average only the opinions that are close enough to their own."
     description = r"""
         Hegselmann & Krause (2002) model agents who ignore opinions too far from their own. At every
@@ -349,7 +349,7 @@ class HegselmannKrause(ScalarOpinionModel):
 
         In the original model, with the same $\varepsilon$ for everyone, opinions keep their order
         and two agents more than $\varepsilon$ apart never come close again (Hegselmann & Krause
-        2002, Properties I–II). After finitely many steps the agents form groups that each hold one
+        2002, Properties I-II). After finitely many steps the agents form groups that each hold one
         opinion and never change again (Theorem 6), and different groups end more than
         $\varepsilon$ apart (Lorenz 2007). In Hegselmann & Krause's simulations with 625 agents and
         uniformly random initial opinions, $\varepsilon = 0.15$ ends in two camps, $\varepsilon = 0.25$ typically in a
@@ -383,10 +383,10 @@ class HegselmannKrause(ScalarOpinionModel):
         "analysis and simulation. *Journal of Artificial Societies and Social Simulation*, 5(3), "
         "2. https://www.jasss.org/5/3/2.html",
         "Fortunato, S. (2005). On the consensus threshold for the opinion dynamics of "
-        "Krause–Hegselmann. *International Journal of Modern Physics C*, 16(2), 259–270. "
+        "Krause-Hegselmann. *International Journal of Modern Physics C*, 16(2), 259-270. "
         "https://doi.org/10.1142/S0129183105007078",
         "Lorenz, J. (2007). Continuous opinion dynamics under bounded confidence: A survey. "
-        "*International Journal of Modern Physics C*, 18(12), 1819–1838. "
+        "*International Journal of Modern Physics C*, 18(12), 1819-1838. "
         "https://doi.org/10.1142/S0129183107011789",
     )
     parameters = (HK_EPSILON, *SCALAR_PARAMETERS)
@@ -407,7 +407,7 @@ class HegselmannKrause(ScalarOpinionModel):
 @MODELS.register
 class Deffuant(ScalarOpinionModel):
     key = "deffuant"
-    name = "Deffuant–Weisbuch (pairwise bounded confidence)"
+    name = "Deffuant-Weisbuch (pairwise bounded confidence)"
     summary = (
         "Random pairs of connected agents meet and move towards each other if their opinions are "
         "close enough."
@@ -430,7 +430,7 @@ class Deffuant(ScalarOpinionModel):
         interact. The number of groups depends mainly on $\varepsilon$ and is roughly at most
         $1/(2\varepsilon)$, while $\mu$ and the number of agents mostly change how long it takes.
         For intermediate $\varepsilon$ a few percent of the agents end in small groups near 0 and 1.
-        Laguna et al. (2004, Figs. 2–3) find these small groups more often when $\mu$ is larger, with
+        Laguna et al. (2004, Figs. 2-3) find these small groups more often when $\mu$ is larger, with
         the large groups unchanged. On a square lattice, where each agent meets only its four
         neighbours, the results for $\varepsilon > 0.3$ are similar but with more isolated
         extremists (Deffuant et al. 2000). With $\mu = 1/2$, Fortunato (2004) finds that all agents
@@ -467,10 +467,10 @@ class Deffuant(ScalarOpinionModel):
     references = (
         DEFFUANT_2000,
         "Laguna, M. F., Abramson, G., & Zanette, D. H. (2004). Minorities in a model for opinion "
-        "formation. *Complexity*, 9(4), 31–36. https://doi.org/10.1002/cplx.20018",
+        "formation. *Complexity*, 9(4), 31-36. https://doi.org/10.1002/cplx.20018",
         "Fortunato, S. (2004). Universality of the threshold for complete consensus for the "
         "opinion dynamics of Deffuant et al. *International Journal of Modern Physics C*, 15(9), "
-        "1301–1307. https://doi.org/10.1142/S0129183104006728",
+        "1301-1307. https://doi.org/10.1142/S0129183104006728",
     )
     parameters = (DEFFUANT_EPSILON, DEFFUANT_MU, *SCALAR_PARAMETERS)
     local_parameters = (
