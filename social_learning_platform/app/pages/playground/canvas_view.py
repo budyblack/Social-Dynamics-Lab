@@ -54,6 +54,8 @@ def colour_network(frame, color_by, result, _, pending, selection, elements, mod
     if run:
         frame = min(int(frame or 0), len(run.result.times) - 1)
         time_label = f"t = {run.result.times[frame]} / {run.result.times[-1]}"
+        if not run.ensemble.is_single:  # playback shows one run: say which
+            time_label += f" · seed {run.ensemble.seeds[0]}"
     if mode == "role":
         roles = [r for r in MODELS.get(model).roles
                  if any(n["data"].get("role") == r for n in cyto.nodes(elements))]

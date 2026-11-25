@@ -27,6 +27,9 @@ N_AGENTS = "pg-n-agents"
 WEIGHTING = "pg-weighting"
 SELF_WEIGHT = "pg-self-weight"
 SEED = "pg-seed"
+# Info buttons of section notes (a control's info button is ``controls.info_id(<its id>)``).
+GENERATE_INFO = "pg-generate-note-about"
+REASSIGN_INFO = "pg-reassign-note-about"
 GENERATE = "pg-generate"
 APPLY_SETTINGS = "pg-apply-settings"  # apply changed settings to a hand-edited network
 APPLY_WRAP = "pg-apply-wrap"
@@ -91,6 +94,15 @@ TIME_LABEL = "pg-time-label"
 RESULT = "pg-result"
 STATUS = "pg-status"
 SHOW_AGENTS = "pg-show-agents"
+# Seeds of the run: the Simulation seed only, or a range repeated on the same network
+SEED_MODE = "pg-seed-mode"
+SEED_FIRST = "pg-seed-first"
+SEED_LAST = "pg-seed-last"
+SEEDS_INFO = "pg-seeds-note-about"
+SEED_RANGE = "pg-seed-range"  # first/last seed, band and help line (range only)
+BAND = "pg-band"  # quantile band drawn across seeds
+AGENT = "pg-agent"  # one agent (editor node id) or ALL_AGENTS in the trajectory plot
+ALL_AGENTS = "__all__"  # value of AGENT for the role averages
 RESULT_TABS = "pg-result-tabs"
 TRAJECTORIES = "pg-trajectories"
 DISTRIBUTION = "pg-distribution"

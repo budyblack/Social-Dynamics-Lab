@@ -102,6 +102,7 @@ class Topology:
     layout: str = "spring"
     min_agents: int = 2
     reference: str = ""  # original source of the network model, if any
+    hint: str = ""  # one-line summary when the description is longer (see ``Parameter.hint``)
 
     def build_graph(self, n_agents: int, params: Mapping[str, Any], rng: np.random.Generator) -> nx.DiGraph:
         if n_agents < self.min_agents:
@@ -121,6 +122,7 @@ WEIGHTINGS: dict[str, str] = {
               "uniformly between 0.1 and 1 (so trust need not be mutual).",
 }
 WEIGHTING_NOTE = "Each agent's trust weights and self-confidence are then divided by their total."
+WEIGHTING_HINT = "Equal: weight 1 on every tie. Heterogeneous: random weights."
 
 
 def _seed(rng: np.random.Generator) -> int:
@@ -130,6 +132,7 @@ def _seed(rng: np.random.Generator) -> int:
 def _bidirectional_param(one_way: str) -> Parameter:
     return Parameter(
         "bidirectional", "Two-way ties", "bool", True,
+        hint="If on, influence flows both ways along each tie.",
         help=f"If on, influence flows both ways along each tie; otherwise {one_way}",
     )
 
@@ -243,6 +246,7 @@ for _topology in (
             "Erdős, P., & Rényi, A. (1959). On random graphs I. *Publicationes Mathematicae "
             "Debrecen*, 6(3–4), 290–297. https://doi.org/10.5486/PMD.1959.6.3-4.12"
         ),
+        hint="Each possible tie exists independently with probability p.",
     ),
     Topology(
         "small_world", "Small world (Watts–Strogatz)",
@@ -253,7 +257,10 @@ for _topology in (
         _small_world,
         (
             Parameter("k", "Local neighbours", "int", 4, symbol="k", minimum=2, maximum=20,
-                      step=2, help="Each agent starts connected to its k nearest neighbours on the "
+                      step=2,
+                      hint="Neighbours each agent starts tied to; even and smaller than the "
+                           "number of agents.",
+                      help="Each agent starts connected to its k nearest neighbours on the "
                                    "ring (k/2 on each side); k must be even and smaller than the "
                                    "number of agents."),
             Parameter("rewire", "Shortcut probability", "float", 0.1, symbol="\\beta",
@@ -266,6 +273,7 @@ for _topology in (
             "Watts, D. J., & Strogatz, S. H. (1998). Collective dynamics of 'small-world' "
             "networks. *Nature*, 393(6684), 440–442. https://doi.org/10.1038/30918"
         ),
+        hint="A ring of local ties, each moved with probability β to a random agent.",
     ),
     Topology(
         "scale_free", "Scale-free (Barabási–Albert)",
@@ -275,13 +283,15 @@ for _topology in (
         _scale_free,
         (
             Parameter("m", "Ties per newcomer", "int", 2, symbol="m", minimum=1, maximum=10,
-                      step=1, help="Number of ties each new agent creates when joining (at most "
+                      step=1, hint="Number of ties each new agent creates when joining.",
+                      help="Number of ties each new agent creates when joining (at most "
                                    "n − 1: larger values are reduced to n − 1)."),
         ),
         reference=(
             "Barabási, A.-L., & Albert, R. (1999). Emergence of scaling in random networks. "
             "*Science*, 286(5439), 509–512. https://doi.org/10.1126/science.286.5439.509"
         ),
+        hint="Newcomers prefer well-connected agents: a few hubs, most agents with few ties.",
     ),
     Topology(
         "communities", "Two communities",
@@ -304,6 +314,7 @@ for _topology in (
             "First steps. *Social Networks*, 5(2), 109–137. "
             "https://doi.org/10.1016/0378-8733(83)90021-7"
         ),
+        hint="Two groups, with ties more likely inside a group (p_in) than between (p_out).",
     ),
     Topology(
         "grid", "Grid",

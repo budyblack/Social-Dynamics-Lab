@@ -12,17 +12,19 @@ import pandas as pd
 from dash import ALL, Input, Output, Patch, State, callback, ctx, dcc, html, no_update
 from dash.exceptions import PreventUpdate
 
-from ....core.metrics import ALL_UPDATING, METRICS, summarize
+from ....core.ensemble import BANDS, DEFAULT_BAND, Ensemble, run_ensemble, seed_range, spread
+from ....core.metrics import ALL_UPDATING, METRICS, Metric, metrics_for, summarize
 from ....core.models import MODELS
 from ....core.roles import ROLES, STUBBORN
 from ....core.scenario import Scenario
-from ....core.simulation import simulate
+from ....core.simulation import SimulationResult
 from ....core.theory import TheoryReport, analyze
 from ... import cyto, figures
 from ...components.common import format_number, stat_tile
 from ...state import RESULTS, CachedRun
 from . import ids
 from .scenario_callbacks import GENERATOR_STATE, explicit_scenario
+from .texts import ALL_AGENTS_LABEL
 
 INTEGER_METRICS = {"consensus_time", "learning_time", "clusters"}
 EMPTY_MESSAGE = "Run a simulation to see results."
@@ -42,8 +44,28 @@ SCENARIO_STATE = dict(
 )
 
 
+# Seeds of the run (Results panel); changing them re-runs like any scenario change.
+SEED_INPUTS = dict(
+    seed_mode=Input(ids.SEED_MODE, "value"),
+    seed_first=Input(ids.SEED_FIRST, "value"),
+    seed_last=Input(ids.SEED_LAST, "value"),
+)
+
+
 def _alert(text: Any, color: str = "danger") -> dbc.Alert:
     return dbc.Alert(text, color=color, className="small")
+
+
+def chosen_seeds(scenario: Scenario, mode: str | None, first: Any, last: Any) -> list[int]:
+    """The Simulation seed alone, or the range ``first..last`` (``ValueError`` if invalid)."""
+    return seed_range(first, last) if mode == "range" else [int(scenario.seed)]
+
+
+def agent_index(run: CachedRun, agent: str | None) -> int | None:
+    """Agent index of the editor node id ``agent``; None for the role averages or an unknown id."""
+    if agent in (None, ids.ALL_AGENTS) or agent not in run.node_ids:
+        return None
+    return run.node_ids.index(agent)
 
 
 def scenario_on_screen(controls: dict[str, Any]) -> tuple[Scenario, list[str], dict[str, list[float]]]:
@@ -70,6 +92,7 @@ def scenario_on_screen(controls: dict[str, Any]) -> tuple[Scenario, list[str], d
         version=Input(ids.VERSION, "data"),
         model_values=Input({"type": ids.MODEL_PARAM, "key": ALL}, "value"),
         steps=Input(ids.STEPS, "value"),
+        **SEED_INPUTS,
     ),
     state=dict(
         auto=State(ids.AUTO_RUN, "value"),
@@ -105,13 +128,14 @@ def run_simulation(**kw):
             "to update them.", "warning"))
     try:
         scenario, node_ids, positions = scenario_on_screen(kw)
+        seeds = chosen_seeds(scenario, kw.get("seed_mode"), kw.get("seed_first"), kw.get("seed_last"))
         started = time.perf_counter()
-        result = simulate(scenario)
+        ensemble = run_ensemble(scenario, seeds)
         elapsed = time.perf_counter() - started
     except ValueError as error:
         return dict(result=None, session=no_update, status=_alert(
             [html.Strong("This run failed: "), str(error), " The previous results were cleared."]))
-    key = RESULTS.put(CachedRun(result, node_ids))
+    key = RESULTS.put(CachedRun(ensemble, node_ids))
     session = {"scenario": scenario.to_dict(), "positions": positions, "elapsed": elapsed,
                "network_edited": bool((kw.get("source") or {}).get("edited", True)),
                # checked against the scenario again on restore (see _session_payload)
@@ -134,10 +158,16 @@ def describe_result(result, session):
     r = run.result
     chips = [MODELS.get(r.scenario.model).name, f"{r.population.n_agents} agents",
              f"{len(r.population.network.edges)} ties", f"{r.scenario.steps} steps",
-             f"seed {r.scenario.seed}"]
+             figures.seed_text(run.ensemble.seeds)]
     if session and "elapsed" in session:
         chips.append(f"computed in {session['elapsed']:.2f}s")
     return [dbc.Badge(c, color="light", text_color="dark", className="me-1") for c in chips]
+
+
+@callback(Output(ids.SEED_RANGE, "hidden"), Input(ids.SEED_MODE, "value"))
+def show_seed_range(mode):
+    """First/last seed, band and their help line appear only for a range of seeds."""
+    return mode != "range"
 
 
 def _frame_time(run: CachedRun, frame) -> float:
@@ -149,23 +179,55 @@ def _frame_time(run: CachedRun, frame) -> float:
     Output(ids.TRAJECTORIES, "figure"),
     Input(ids.RESULT, "data"),
     Input(ids.SHOW_AGENTS, "value"),
+    Input(ids.AGENT, "value"),
+    Input(ids.BAND, "value"),
     State(ids.FRAME, "value"),
 )
-def plot_trajectories(result, show_agents, frame):
+def plot_trajectories(result, show_lines, agent, band, frame):
     run = RESULTS.get(result)
     if run is None:
         return figures.empty_figure(EMPTY_MESSAGE)
-    return figures.trajectories(run.result, show_agents, _frame_time(run, frame), run.node_ids)
+    return figures.ensemble_trajectories(run.ensemble, show_lines, _frame_time(run, frame), run.node_ids,
+                                         agent_index(run, agent), band if band in BANDS else DEFAULT_BAND)
 
 
-@callback(Output(ids.SHOW_AGENTS, "label"), Input(ids.RESULT, "data"))
-def label_agent_switch(result):
-    """State the cap on individual lines in the switch label itself."""
+@callback(
+    Output(ids.SHOW_AGENTS, "label"),
+    Output(ids.SHOW_AGENTS, "disabled"),
+    Input(ids.RESULT, "data"),
+    Input(ids.AGENT, "value"),
+)
+def label_line_switch(result, agent):
+    """What the thin lines are: agents (one seed) or seeds (several); nothing for one agent, one seed."""
     run = RESULTS.get(result)
-    n = run.result.population.n_agents if run else 0
+    if run is None:
+        return f"Show individual agents (up to {figures.MAX_AGENT_LINES})", False
+    if not run.ensemble.is_single:
+        return "Show each seed as a thin line", False
+    if agent_index(run, agent) is not None:
+        return "Show individual agents (one agent selected)", True
+    n = run.result.population.n_agents
     if n > figures.MAX_AGENT_LINES:
-        return f"Show individual agents (random sample of {figures.MAX_AGENT_LINES} of {n})"
-    return f"Show individual agents (up to {figures.MAX_AGENT_LINES})"
+        return f"Show individual agents (random sample of {figures.MAX_AGENT_LINES} of {n})", False
+    return f"Show individual agents (up to {figures.MAX_AGENT_LINES})", False
+
+
+@callback(
+    Output(ids.AGENT, "options"),
+    Output(ids.AGENT, "value"),
+    Input(ids.RESULT, "data"),
+    State(ids.AGENT, "value"),
+)
+def list_agents(result, agent):
+    """One option per agent of the run, labelled with its editor id; keep the choice if it still exists."""
+    options = [{"label": ALL_AGENTS_LABEL, "value": ids.ALL_AGENTS}]
+    run = RESULTS.get(result)
+    if run is None:
+        return options, ids.ALL_AGENTS
+    roles = run.result.roles
+    options += [{"label": f"Agent {node} ({ROLES[roles[i]].label})", "value": node}
+                for i, node in enumerate(run.node_ids)]
+    return options, agent if agent in run.node_ids else ids.ALL_AGENTS
 
 
 @callback(
@@ -189,14 +251,73 @@ def move_time_marker(frame, result):
 @callback(Output(ids.DISTRIBUTION, "figure"), Input(ids.RESULT, "data"))
 def plot_distribution(result):
     run = RESULTS.get(result)
-    return figures.distribution(run.result) if run else figures.empty_figure(EMPTY_MESSAGE)
+    return figures.distribution(run.ensemble) if run else figures.empty_figure(EMPTY_MESSAGE)
 
 
-@callback(Output(ids.METRICS, "children"), Input(ids.RESULT, "data"))
-def show_metrics(result):
+def _format_mean(value: float, integer: bool) -> str:
+    """A mean over seeds: one decimal for count and time metrics, three otherwise."""
+    if value != value:  # NaN
+        return "—"
+    return f"{value:,.1f}" if integer else f"{value:.3f}"
+
+
+def _seed_summary(values: np.ndarray, metric: Metric, band: str) -> tuple[str, str]:
+    """Mean of a metric over seeds, and its band, median and number of runs with a value."""
+    if not values.size:  # the group is empty in this network
+        return "—", "no agents in this group"
+    s = spread(values, band)
+    integer = metric.key in INTEGER_METRICS
+    count = figures.reached_text(metric.key, int(s.defined), s.runs)
+    if not s.defined:
+        return "—", count
+    detail = (f"{_format_mean(float(s.low), integer)} to {_format_mean(float(s.high), integer)}; median "
+              f"{_format_mean(float(s.median), integer)}; {count}")
+    return _format_mean(float(s.mean), integer), detail
+
+
+def ensemble_metrics(ensemble: Ensemble, band: str) -> list:
+    """Metrics of every run, summarised across seeds (overall tiles and a per-role table)."""
+    reference = ensemble.reference
+    groups = [g for g in reference.population.groups() if g != STUBBORN]
+    table = ensemble.metric_table([ALL_UPDATING, *groups])
+    metrics = metrics_for(reference.model.observable_kind)
+    band_label = BANDS[band][0]
+
+    def summary(group: str, metric: Metric) -> tuple[str, str]:
+        rows = table.loc[table["group"] == group] if not table.empty else table
+        values = rows[metric.key].to_numpy(float) if metric.key in rows else np.array([])
+        return _seed_summary(values, metric, band)
+
+    tiles = []
+    for m in metrics:
+        mean, detail = summary(ALL_UPDATING, m)
+        tiles.append(stat_tile(f"{m.label} (mean)", mean, f"{band_label}: {detail}. {m.description}"))
+    header = html.Thead(html.Tr([html.Th("Metric")] + [html.Th(ROLES[g].label) for g in groups]))
+    rows = []
+    for m in metrics:
+        cells = []
+        for g in groups:
+            mean, detail = summary(g, m)
+            cells.append(html.Td(mean, title=f"{band_label}: {detail}"))
+        rows.append(html.Tr([html.Td(m.label)] + cells))
+    return [
+        html.P(f"Each metric is computed over all non-stubborn agents in every run, then summarised "
+               f"over {figures.seed_text(ensemble.seeds)}: the tile shows the mean over the runs "
+               f"where it has a value, and its help the band ({band_label.lower()}) and the median. "
+               "“—” means no run has a value.", className="param-help"),
+        html.Div(tiles, className="stat-grid"),
+        html.H3("By role (mean over seeds; hover for the band)", className="section-title small-title"),
+        dbc.Table([header, html.Tbody(rows)], size="sm", hover=True, className="metrics-table"),
+    ]
+
+
+@callback(Output(ids.METRICS, "children"), Input(ids.RESULT, "data"), Input(ids.BAND, "value"))
+def show_metrics(result, band):
     run = RESULTS.get(result)
     if run is None:
         return _missing()
+    if not run.ensemble.is_single:
+        return ensemble_metrics(run.ensemble, band if band in BANDS else DEFAULT_BAND)
     r = run.result
     overall = summarize(r, ALL_UPDATING)
     metrics = [METRICS.get(k) for k in overall]
@@ -271,9 +392,13 @@ def show_theory(result):
     if run is None:
         return _missing()
     report = analyze(run.result)
+    # Theory compares the prediction with one run; with several seeds, say which one.
+    which = (None if run.ensemble.is_single else html.P(
+        f"Simulated values below are from one run: seed {run.ensemble.seeds[0]}, the first of the "
+        "range.", className="param-help fst-italic"))
     if not report.applicable:
-        return dbc.Alert([html.Strong("No prediction for this run. "), report.message],
-                         color="light", className="small")
+        return [which, dbc.Alert([html.Strong("No prediction for this run. "), report.message],
+                                 color="light", className="small")]
     title, color = REGIMES[report.regime]
     if report.regime == "mislearning" and report.worst_state is not None:
         title += f" ({figures.state_name(report.worst_state)})"
@@ -284,6 +409,7 @@ def show_theory(result):
                        className="small d-inline-block"),
     ], className="mt-2") if len(views) > 1 else None)
     return [
+        which,
         dbc.Badge(title, color=color, className="mb-2 regime-badge"),
         html.P(report.message, className="param-help"),
         html.Div(theory_tiles(report), className="stat-grid"),
@@ -340,11 +466,17 @@ def download_history(_, result):
     run = RESULTS.get(result)
     if run is None:
         raise PreventUpdate
-    r = run.result
+    table = pd.concat([trajectory_table(r, run.node_ids) for r in run.ensemble.runs], ignore_index=True)
+    return dcc.send_data_frame(table.to_csv, "trajectories.csv", index=False)
+
+
+def trajectory_table(r: SimulationResult, node_ids: list[str]) -> pd.DataFrame:
+    """One row per stored frame and agent of run ``r``, labelled with its seed."""
     frames, n = r.observable.shape
     table = pd.DataFrame({
+        "seed": int(r.scenario.seed),
         "time": np.repeat(r.times, n),
-        "agent": np.tile(run.node_ids, frames),
+        "agent": np.tile(node_ids, frames),
         "role": np.tile(r.roles, frames),
         "value": r.observable.ravel(),
     })
@@ -352,4 +484,4 @@ def download_history(_, result):
         beliefs = np.exp(r.states).reshape(frames * n, -1)
         for k in range(beliefs.shape[1]):
             table[f"belief_state_{k}"] = beliefs[:, k]
-    return dcc.send_data_frame(table.to_csv, "trajectories.csv", index=False)
+    return table

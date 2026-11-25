@@ -49,6 +49,17 @@ body {
 .param-symbol { font-family: "Cambria Math", "Times New Roman", serif; font-style: italic;
                 color: var(--text-muted); font-weight: 400; }
 .param-help { font-size: 0.75rem; color: var(--text-secondary); line-height: 1.35; display: block; }
+/* Two-level help: a visible line plus an info button (ⓘ) that opens the full text in a popover. */
+.label-row { display: flex; align-items: center; gap: 2px; margin-bottom: 2px; }
+.label-row .param-label { margin-bottom: 0; }
+.help-line { margin-top: 0.25rem; }
+.info-button { border: 0; background: none; padding: 0 3px; line-height: 1; font-size: 0.8rem;
+               color: var(--text-muted); cursor: pointer; border-radius: 50%; vertical-align: baseline; }
+.info-button:hover { color: var(--accent); }
+.info-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; color: var(--accent); }
+.info-popover { --bs-popover-max-width: 340px; --bs-popover-font-size: 0.78rem; }
+.info-popover .popover-body { color: var(--text-secondary); line-height: 1.4; }
+.info-popover .popover-body p:last-child, .info-popover .popover-body .param-help p:last-child { margin-bottom: 0; }
 .param-slider { padding-top: 4px; padding-bottom: 4px; }
 .model-summary { font-size: 0.8rem; color: var(--text-secondary); margin: 8px 0 12px; }
 .lesson { font-size: 0.8rem; }
@@ -88,6 +99,8 @@ body {
               font-variant-numeric: tabular-nums; }
 
 /* Results */
+.seed-controls { padding-bottom: 10px; margin-bottom: 10px; border-bottom: 1px solid var(--line); }
+.agent-picker { max-width: 360px; font-size: 0.85rem; }
 .result-header { margin-bottom: 8px; }
 .result-graph { height: 440px; }
 .stat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px; }

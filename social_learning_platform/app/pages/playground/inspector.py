@@ -88,8 +88,13 @@ def _node_info(elements: cyto.Elements, node_id: str, result: str | None) -> str
     info = f"Listens to {listens} agents · influences {audience} agents."
     run = RESULTS.get(result) if result else None
     if run and node_id in run.node_ids:
-        final = run.result.observable[-1, run.node_ids.index(node_id)]
-        info += f" Final {run.result.model.observable_label.lower()}: {final:.3f}."
+        finals = run.ensemble.agent_series(run.node_ids.index(node_id))[:, -1]
+        label = run.result.model.observable_label.lower()
+        if finals.size == 1:
+            info += f" Final {label}: {finals[0]:.3f}."
+        else:
+            info += (f" Final {label}: mean {finals.mean():.3f} over {finals.size} seeds "
+                     f"(from {finals.min():.3f} to {finals.max():.3f}).")
     return info
 
 

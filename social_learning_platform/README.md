@@ -21,7 +21,7 @@ uv run pytest                     # test suite
 | Page | Purpose |
 |---|---|
 | **Learn** | Key concepts, a library of models, and one page per model: idea, update rule (LaTeX), parameter glossary, things to try, references, guided examples. |
-| **Playground** | Pick a model or a guided example; generate a network from a topology; **edit it visually** (connect agents, paint roles, delete, edit trust weights, self-confidence and initial opinions); run automatically after every change; play opinions back on the network; inspect trajectories, opinion distribution over time, metrics, and **theory vs simulation**; save and load scenarios as JSON. |
+| **Playground** | Pick a model or a guided example; generate a network from a topology; **edit it visually** (connect agents, paint roles, delete, edit trust weights, self-confidence and initial opinions); run automatically after every change; play opinions back on the network; inspect trajectories, opinion distribution over time, metrics, and **theory vs simulation**; **repeat a run over a range of seeds** on the same network (mean and quantile band across seeds); plot **one agent** alone by its id; save and load scenarios as JSON. |
 | **Sweep** | Vary one or two parameters over a grid and many seeds; line charts (mean ± std per agent group) or heatmaps; CSV export. |
 
 ## Models
@@ -82,7 +82,9 @@ social_learning_platform/
 │   ├── network.py           # Network + topology registry (edge u→v: u influences v)
 │   ├── population.py        # role assignment (shares + placement strategy)
 │   ├── scenario.py          # serialisable Scenario (generated or explicit network)
+│   ├── validation.py        # field-by-field checks of a scenario read from a file
 │   ├── simulation.py        # simulate() → SimulationResult
+│   ├── ensemble.py          # one scenario over a range of seeds; mean and quantiles across seeds
 │   ├── metrics.py           # consensus, disagreement, clusters, learning metrics
 │   ├── sweep.py             # parameter sweeps over grids and seeds
 │   ├── presets.py           # guided examples
@@ -95,10 +97,28 @@ social_learning_platform/
 │   ├── figures.py           # Plotly figure builders
 │   ├── state.py             # server-side LRU cache of results
 │   ├── components/          # parameter controls, panels, legends, stat tiles
-│   ├── pages/               # home, learn, sweep, playground/ (layout + callbacks)
+│   ├── pages/               # home, learn, sweep, playground/ (layout, texts, callbacks)
 │   └── assets/style.css
 └── tests/                   # engine and UI tests
 ```
+
+Where the user-facing text lives:
+
+* **Parameter explanations**: the `help=` of each `Parameter` (full text, shown in the Learn
+  tables and in the playground's ⓘ popover) and, when `help` is longer than one sentence, its
+  `hint=` (the one line shown under the control). Both sit next to the definition:
+  `core/scenario.py` (number of agents, self-confidence, steps, seed, role shares),
+  `core/network.py` (topologies, trust weighting), `core/roles.py` (role descriptions),
+  `core/population.py` (placement) and `core/models/`. Topologies follow the same rule with
+  `description=` and `hint=`.
+* **Model and topology descriptions**: the `summary`, `description` and `references` of each
+  model class in `core/models/`; the `description` and `reference` of each `Topology` in
+  `core/network.py`.
+* **Playground notes and tooltips**: `app/pages/playground/texts.py` (a `*_HINT` is the visible
+  line of the note it summarises). The ⓘ button and popover are built by `info_button` in
+  `app/components/controls.py`.
+* **Messages that depend on the current state** (errors, warnings): in the callback that
+  produces them.
 
 Design rules:
 
@@ -108,7 +128,8 @@ Design rules:
   help); the interface is generated from these declarations.
 * Results stay on the server (`app/state.py`); the browser only holds a key.
 * Randomness is reproducible: the seed gives independent streams for network generation and
-  dynamics.
+  dynamics. A run over seeds x..y (`core/ensemble.py`) keeps the network on the canvas fixed;
+  its run for seed k is identical to a single run with seed k.
 
 ## Extending the platform
 

@@ -36,10 +36,11 @@ SCALAR_PARAMETERS = (
     Parameter(
         "initial", "Initial opinions", "choice", "uniform", choices=INITIAL_DISTRIBUTIONS,
         symbol="x_i(0)",
+        hint="How opinions are drawn at the start. Values set on an agent take precedence.",
         help="How opinions are drawn at the start. Uniform: uniformly at random in [0, 1]. "
              "Two camps, mixed: each agent independently joins the 0.25 or the 0.75 camp with "
              "probability 1/2, whatever its place in the network. Two camps, split: agents "
-             "0 to n/2 − 1 (rounded down) join the 0.25 camp and the rest the 0.75 camp; on "
+             "0 to n/2 − 1 (rounded down) join the 0.25 camp and the rest the 0.75 camp. On "
              "'Two communities' each community is one camp. In both camp options an opinion is "
              f"drawn from a normal distribution with standard deviation {CAMP_NOISE} around its "
              "camp. Centrist: normal around 0.5 with standard deviation 0.12. Values are then "
@@ -129,7 +130,7 @@ class DeGroot(ScalarOpinionModel):
         opinions can oscillate forever (DeGroot 1974, Thm. 2). The consensus is a weighted average
         $\sum_i \pi_i\, x_i(0)$ of the initial opinions, where $\pi_i$, agent $i$'s influence, depends
         only on the network: it solves $\pi^\top W = \pi^\top$ with $\sum_i \pi_i = 1$ (DeGroot
-        1974, Thm. 3; Golub & Jackson 2010, Prop. 1). Only the agents who influence everyone (directly or indirectly)get
+        1974, Thm. 3; Golub & Jackson 2010, Prop. 1). Only the agents who influence everyone (directly or indirectly) get
         $\pi_i > 0$. The initial opinions of the others leave no trace (DeGroot 1974, Sect. 6). With
         two-way ties and the same weight on every tie, influence is proportional to an agent's
         number of ties (Golub & Jackson 2010, Sect. II.C), so well-connected agents count more.
@@ -248,8 +249,10 @@ class FriedkinJohnsen(ScalarOpinionModel):
         Parameter(
             "susceptibility", "Susceptibility", "float", 0.8, symbol="\\lambda",
             minimum=0.0, maximum=1.0, step=0.01,
+            hint="Share of each update taken from the social average. The rest pulls back to "
+                 "the initial opinion.",
             help="Share of each update that comes from the weighted average of the current "
-                 "opinions (the agent's own and those of the agents it listens to); the rest pulls "
+                 "opinions (the agent's own and those of the agents it listens to). The rest pulls "
                  "the agent back to its initial opinion. The same for every non-stubborn agent.",
         ),
         *SCALAR_PARAMETERS,
@@ -410,9 +413,11 @@ class Deffuant(ScalarOpinionModel):
         _epsilon("less than this amount"),
         Parameter(
             "mu", "Convergence parameter", "float", 0.3, symbol="\\mu", minimum=0.01, maximum=0.5,
-            step=0.01, help="Fraction of the opinion gap that each moving agent closes in a meeting "
+            step=0.01,
+            hint="Fraction of the opinion gap each moving agent closes when two agents meet.",
+            help="Fraction of the opinion gap that each moving agent closes in a meeting "
                             "where the two opinions differ by less than ε. With 0.5 on a two-way "
-                            "tie the two agents meet in the middle; on a one-way tie only the "
+                            "tie the two agents meet in the middle. On a one-way tie only the "
                             "listener moves.",
         ),
         *SCALAR_PARAMETERS,

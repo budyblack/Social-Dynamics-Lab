@@ -2,6 +2,10 @@
 
 Controls use pattern-matching ids ``{"type": <group>, "key": <parameter key>}``
 so a callback can collect a whole panel with ``ALL``.
+
+Help follows two levels: a short line always visible under the control, and the
+full explanation in an info popover (a "toggletip": opened by clicking or tapping
+the ⓘ button, closed by clicking it again or anywhere outside the popover).
 """
 
 from __future__ import annotations
@@ -14,6 +18,7 @@ import dash_bootstrap_components as dbc
 from dash import dcc, html
 
 from ...core.parameters import Parameter
+from .common import icon
 
 GREEK = {
     "lambda": "λ", "varepsilon": "ε", "epsilon": "ε", "mu": "μ", "gamma": "γ", "beta": "β",
@@ -57,13 +62,52 @@ def _input(param: Parameter, value: Any, component_id: str | dict) -> Any:
     )
 
 
+def info_id(component_id: str | dict) -> str:
+    """Id of the info button that explains ``component_id`` (a popover target needs a string)."""
+    # "-about", not "-info": ids such as "pg-topology-info" already exist
+    if isinstance(component_id, Mapping):
+        return f"{component_id['type']}-{component_id['key']}-about"
+    return f"{component_id}-about"
+
+
+def info_button(button_id: str, topic: str, content: Any) -> list:
+    """ⓘ button that opens ``content`` in a popover until the next click outside it."""
+    return [
+        html.Button(icon("info-circle"), id=button_id, type="button", className="info-button",
+                    **{"aria-label": f"More about {topic}"}),
+        dbc.Popover(dbc.PopoverBody(content), target=button_id, trigger="legacy",
+                    placement="auto", class_name="info-popover"),
+    ]
+
+
+def label_row(label: Any, info: list | None = None) -> html.Div:
+    """Control label followed by an optional info button.
+
+    The button stays outside the ``<label>``: a button inside a label would become
+    the control the label refers to.
+    """
+    return html.Div([dbc.Label(label, className="param-label"), *(info or [])], className="label-row")
+
+
+def help_line(text: Any, info: list | None = None, className: str = "") -> html.Div:
+    """Short visible help, ending with an optional info button."""
+    return html.Div([text, *(info or [])], className=f"param-help help-line {className}".strip())
+
+
 def parameter_control(param: Parameter, value: Any, component_id: str | dict) -> html.Div:
-    """Labelled control with the parameter's symbol and plain-language help."""
+    """Labelled control with the parameter's symbol and plain-language help.
+
+    With a ``hint``, the hint is shown and the full ``help`` is in the info popover;
+    without one, ``help`` itself is shown.
+    """
+    info = (info_button(info_id(component_id), param.label, param.help)
+            if param.hint and param.help else None)
+    text = param.hint or param.help
     return html.Div(
         [
-            dbc.Label([param.label, " ", symbol(param.symbol)], className="param-label"),
+            label_row([param.label, " ", symbol(param.symbol)], info),
             _input(param, value, component_id),
-            dbc.FormText(param.help, className="param-help") if param.help else None,
+            help_line(text) if text else None,
         ],
         className="param-control",
     )

@@ -1,4 +1,8 @@
-"""Static structure of the playground: scenario panel, network editor, results."""
+"""Static structure of the playground: scenario panel, network editor, results.
+
+The explanatory text shown here is in ``texts.py``; parameter explanations are the
+``help`` of each ``Parameter`` in ``core/``.
+"""
 
 from __future__ import annotations
 
@@ -6,59 +10,45 @@ import dash_bootstrap_components as dbc
 import dash_cytoscape as cyto
 from dash import dcc, html
 
+from ....core.ensemble import BANDS, DEFAULT_BAND
 from ....core.models import MODELS
-from ....core.network import TOPOLOGIES, WEIGHTING_NOTE, WEIGHTINGS
-from ....core.parameters import Parameter
+from ....core.network import TOPOLOGIES, WEIGHTING_HINT, WEIGHTING_NOTE, WEIGHTINGS
 from ....core.population import PLACEMENT_HELP, PLACEMENTS
 from ....core.presets import PRESETS
 from ....core.roles import REGULAR, ROLES
 from ....core.scenario import SCENARIO_PARAMETERS, Scenario, composition_parameter
 from ...components.common import icon, panel, role_options, role_swatch
-from ...components.controls import parameter_control, symbol
+from ...components.controls import help_line, info_button, info_id, label_row, parameter_control, symbol
 from ...cyto import LAYOUTS
 from ...figures import empty_figure
 from . import ids
-
-MODES = {
-    "select": ("cursor", "Inspect",
-               "Click an agent or a tie to see and edit it. Drag agents to rearrange the picture."),
-    "connect": ("arrow-right", "Connect",
-                ("Click the agent who speaks, then the agent who listens (click the first agent "
-                 "again to cancel). The arrow shows the direction of influence. New ties get trust "
-                 "weight 1; change it in Inspect mode.")),
-    "paint": ("brush", "Paint role", "Click agents to give them the selected role."),
-    "delete": ("eraser", "Delete", "Click an agent or a tie to remove it."),
-}
-SEED = Parameter("seed", "Random seed", "int", 0, minimum=0, maximum=10**6, step=1,
-                 help="Same seed, same run: results are reproducible. Each source of randomness "
-                      "(ties, trust weights, role placement, initial opinions, events during the "
-                      "run) has its own draws from the seed, so changing one setting redraws only "
-                      "what it controls. For example, switching to heterogeneous trust keeps the "
-                      "ties, the roles and the initial opinions. A new topology or number of agents "
-                      "gives new ties.")
-# Inspector label of the per-agent initial value, by the model's observable kind.
-INITIAL_LABELS = {
-    "opinion": "Initial opinion, 0 to 1 (empty = drawn by the model)",
-    "belief": ("Initial belief in θ*, strictly between 0 and 1, the rest split equally over the "
-               "wrong states (empty = drawn by the model)"),
-}
-GENERATE_NOTE = ("The network on the canvas is built from these settings and the seed "
-                 "(Simulation). Once you edit it by hand, the bar above the network shows which "
-                 "changes are not applied yet.")
-FILE_NOTE = ("A scenario file (.json) stores the whole configuration: model and parameters, the "
-             "network on the canvas (with your edits), agent roles and simulation settings.")
-EDGE_WEIGHT_HELP = (f"The trust weight is unnormalised. {WEIGHTING_NOTE} The normalised weight is "
-                    "the share of the listener's attention this tie gets. Editing one updates the "
-                    "other, keeping the listener's self-confidence and other trust weights fixed "
-                    "(so their normalised weights change too). Click Apply to save.")
-SELF_WEIGHT_HELP = (f"The self-confidence s is unnormalised. {WEIGHTING_NOTE} The normalised "
-                    "self-confidence is the share of the agent's attention kept for its own opinion. "
-                    "Editing one updates the other, keeping the agent's trust weights fixed (so their "
-                    "normalised weights change too). An agent that gives no positive trust weight to "
-                    "anyone keeps its own opinion: its normalised self-confidence is 1 whatever s. "
-                    "Click Apply to save.")
-REVERSE_HELP = ("Make the tie run the other way, keeping its trust weight. On a two-way tie the two "
-                "directions swap their trust weights.")
+from .texts import (
+    ADD_AGENT_HELP,
+    AGENT_HELP,
+    ALL_AGENTS_LABEL,
+    APPLY_SETTINGS_HELP,
+    DISTRIBUTION_NOTE,
+    EDGE_WEIGHT_HELP,
+    EXPORT_NOTE,
+    FILE_NOTE,
+    GENERATE_HINT,
+    GENERATE_NOTE,
+    INITIAL_LABELS,
+    INSPECTOR_EMPTY,
+    LAYOUT_HELP,
+    MODES,
+    REASSIGN_HINT,
+    REASSIGN_NOTE,
+    REGENERATE_HELP,
+    REGULAR_NOTE,
+    RELAYOUT_HELP,
+    REVERSE_HELP,
+    SEED_MODES,
+    SEEDS_HINT,
+    SEEDS_NOTE,
+    SELF_WEIGHT_HELP,
+    WEIGHT_EDIT_HINT,
+)
 
 
 def _select(component_id: str, options: dict[str, str], value: str) -> dbc.Select:
@@ -76,7 +66,8 @@ def _role_row(role: str) -> html.Div:
             html.Div([role_swatch(role)], className="mb-1"),
             dbc.Row([
                 dbc.Col(parameter_control(composition_parameter(role), 0.0, ids.SHARE[role]), xs=7),
-                dbc.Col([dbc.Label(html.Span("Placed on", title=PLACEMENT_HELP), className="param-label"),
+                dbc.Col([label_row("Placed on", info_button(info_id(ids.PLACE[role]), "placement",
+                                                            PLACEMENT_HELP)),
                          _select(ids.PLACE[role], PLACEMENTS, "random")], xs=5),
             ], className="g-2"),
             html.Div(id=ids.ROLE_PARAMS[role]),
@@ -114,38 +105,38 @@ def scenario_panel(defaults: Scenario) -> dbc.Card:
                     html.Div(id=ids.MODEL_PARAMS),
                 ], "model"),
                 _section("2 · Network", [
-                    dbc.FormText(GENERATE_NOTE, className="param-help mb-2"),
+                    help_line(GENERATE_HINT, info_button(ids.GENERATE_INFO, "the generated network",
+                                                         GENERATE_NOTE), className="mb-2"),
                     parameter_control(SCENARIO_PARAMETERS["n_agents"], defaults.n_agents, ids.N_AGENTS),
                     dbc.Label("Topology", className="param-label"),
                     _select(ids.TOPOLOGY, {t.key: t.label for t in TOPOLOGIES}, defaults.topology),
                     html.Div(id=ids.TOPOLOGY_INFO, className="param-help mt-1 mb-2"),
                     html.Div(id=ids.TOPOLOGY_PARAMS),
                     html.Div([
-                        dbc.Label("Trust between agents", className="param-label"),
+                        label_row("Trust between agents",
+                                  info_button(info_id(ids.WEIGHTING), "trust between agents",
+                                              " ".join([*WEIGHTINGS.values(), WEIGHTING_NOTE]))),
                         dbc.RadioItems(id=ids.WEIGHTING, value=defaults.weighting,
                                        options=[{"label": text.split(":")[0], "value": key}
                                                 for key, text in WEIGHTINGS.items()]),
-                        dbc.FormText(" ".join([*WEIGHTINGS.values(), WEIGHTING_NOTE]), className="param-help"),
+                        help_line(WEIGHTING_HINT),
                     ], className="param-control"),
                     parameter_control(SCENARIO_PARAMETERS["self_weight"], defaults.self_weight,
                                       ids.SELF_WEIGHT),
                     html.Div(id=ids.NETWORK_MODEL_PARAMS, className="mt-3"),
                 ], "network"),
                 _section("3 · Agents", [
-                    html.P("Every agent not assigned below is a regular agent.", className="param-help"),
-                    html.P(["Placed on: ", PLACEMENT_HELP], className="param-help"),
+                    html.P(REGULAR_NOTE, className="param-help"),
                     *[_role_row(role) for role in ROLES if role != REGULAR],
                     dbc.Alert(id=ids.COMPOSITION_WARNING, color="warning", is_open=False,
                               className="small py-2"),
-                    dbc.FormText("Changing shares or placements reassigns the roles. On a "
-                                 "hand-edited network, use Apply changes above the network: only "
-                                 "the roles you changed are placed again, on the network as drawn.",
-                                 className="param-help"),
+                    help_line(REASSIGN_HINT, info_button(ids.REASSIGN_INFO, "role assignment",
+                                                         REASSIGN_NOTE)),
                     html.Div(id=ids.AGENT_MODEL_PARAMS, className="mt-3"),
                 ], "agents"),
                 _section("4 · Simulation", [
                     parameter_control(SCENARIO_PARAMETERS["steps"], defaults.steps, ids.STEPS),
-                    parameter_control(SEED, defaults.seed, ids.SEED),
+                    parameter_control(SCENARIO_PARAMETERS["seed"], defaults.seed, ids.SEED),
                     dbc.Switch(id=ids.AUTO_RUN, value=True, label="Re-run automatically after every change"),
                     dbc.Button([icon("play-fill", "me-1"), "Run simulation"], id=ids.RUN,
                                color="primary", className="w-100 mt-2"),
@@ -167,14 +158,15 @@ def _inspector() -> html.Div:
         dbc.Label("Role", className="param-label"),
         dbc.Select(id=ids.NODE_ROLE, options=role_options(ROLES), size="sm"),
         dbc.Row([
-            dbc.Col([dbc.Label(html.Span([self_param.label, " ", symbol(self_param.symbol), " (≥ 0)"],
-                                         title=self_param.help), className="param-label mt-2"),
+            dbc.Col([dbc.Label([self_param.label, " ", symbol(self_param.symbol), " (≥ 0)"],
+                               className="param-label mt-2"),
                      dbc.Input(id=ids.NODE_SELF, type="number", min=0, step="any", size="sm")], xs=6),
             dbc.Col([dbc.Label("Normalised, 0 to 1", className="param-label mt-2"),
                      # no min/max: an out-of-range value must reach the server and be reported
                      dbc.Input(id=ids.NODE_SELF_SHARE, type="number", step="any", size="sm")], xs=6),
         ], className="g-2"),
-        dbc.FormText(SELF_WEIGHT_HELP, className="param-help"),
+        help_line(WEIGHT_EDIT_HINT, info_button(info_id(ids.NODE_SELF), "self-confidence",
+                                                [html.P(self_param.help), html.P(SELF_WEIGHT_HELP)])),
         html.Div([
             dbc.Label(INITIAL_LABELS["opinion"], id=ids.NODE_INITIAL_LABEL, className="param-label mt-2"),
             # no min/max: an out-of-range value must reach the server and be reported, not become "empty"
@@ -191,7 +183,8 @@ def _inspector() -> html.Div:
                      # no min/max: an out-of-range value must reach the server and be reported
                      dbc.Input(id=ids.EDGE_SHARE, type="number", step="any", size="sm")], xs=6),
         ], className="g-2"),
-        dbc.FormText(EDGE_WEIGHT_HELP, className="param-help"),
+        help_line(WEIGHT_EDIT_HINT, info_button(info_id(ids.EDGE_WEIGHT), "trust weights",
+                                                EDGE_WEIGHT_HELP)),
         dbc.Button([icon("arrow-left-right", "me-1"), "Reverse direction"], id=ids.REVERSE,
                    size="sm", color="secondary", outline=True, className="mt-2", title=REVERSE_HELP),
     ], id=ids.EDGE_PANEL, hidden=True)
@@ -201,7 +194,7 @@ def _inspector() -> html.Div:
         html.Div(id=ids.INSPECTOR_MESSAGE, className="mt-2"),
     ], className="mt-2")
     return html.Div([
-        html.Div("Select an agent or a tie in Inspect mode.", id=ids.INSPECTOR_EMPTY,
+        html.Div(INSPECTOR_EMPTY, id=ids.INSPECTOR_EMPTY,
                  className="param-help"),
         node_panel, edge_panel,
         html.Div(actions, id=ids.ACTIONS, hidden=True),
@@ -220,13 +213,12 @@ def _network_status() -> html.Div:
         html.Div([
             html.Span(dbc.Button(
                 [icon("check2", "me-1"), "Apply changes"], id=ids.APPLY_SETTINGS, color="primary",
-                size="sm", title="Apply the changed trust, self-confidence and role settings to the "
-                                 "network as drawn, keeping your other edits."),
+                size="sm", title=APPLY_SETTINGS_HELP),
                 id=ids.APPLY_WRAP, hidden=True),
             html.Span(dbc.Button(
                 [icon("shuffle", "me-1"), "Regenerate (discard edits)"], id=ids.GENERATE,
                 color="secondary", outline=True, size="sm",
-                title="Build a new network from the Scenario settings, discarding the hand edits."),
+                title=REGENERATE_HELP),
                 id=ids.GENERATE_WRAP, hidden=True),
         ], className="network-status-actions"),
     ], id=ids.NETWORK_STATUS, className="network-status")
@@ -242,9 +234,7 @@ def network_panel() -> dbc.Card:
     toolbar = html.Div([
         modes,
         dbc.Button([icon("plus-circle", "me-1"), "Add agent"], id=ids.ADD_NODE, size="sm",
-                   color="primary", outline=True,
-                   title="Add an unconnected agent with the self-confidence set in the Network section "
-                         "(in Paint mode, with the selected role)."),
+                   color="primary", outline=True, title=ADD_AGENT_HELP),
         html.Div(dbc.Select(id=ids.PAINT_ROLE, value=REGULAR, size="sm", options=role_options(ROLES)),
                  id=ids.PAINT_WRAP, hidden=True, className="paint-select"),
         dbc.Switch(id=ids.TWO_WAY, value=True, label="Two-way ties", className="mb-0"),
@@ -256,9 +246,9 @@ def network_panel() -> dbc.Card:
         html.Div([
             html.Span(dbc.Select(id=ids.LAYOUT, value="spring", size="sm",
                                  options=[{"label": v, "value": k} for k, v in LAYOUTS.items()]),
-                      title="Choose a layout, then click ↻ to rearrange the picture"),
+                      title=LAYOUT_HELP),
             dbc.Button(icon("arrow-repeat"), id=ids.RELAYOUT, size="sm", color="secondary",
-                       outline=True, title="Rearrange the picture with the chosen layout"),
+                       outline=True, title=RELAYOUT_HELP),
         ], className="layout-picker"),
     ], className="view-row")
     playback = html.Div([
@@ -289,31 +279,69 @@ def network_panel() -> dbc.Card:
     return panel("Network", body, "bezier2")
 
 
+def _seed_input(component_id: str, label: str, value: int) -> dbc.Col:
+    seed = SCENARIO_PARAMETERS["seed"]
+    return dbc.Col([
+        dbc.Label(label, className="param-label"),
+        dbc.Input(id=component_id, type="number", value=value, min=seed.minimum, max=seed.maximum,
+                  step=1, size="sm", debounce=True, persistence=True, persistence_type="session"),
+    ], xs=3)
+
+
+def _seed_controls() -> html.Div:
+    """Seeds of the run and the quantile band drawn across them (every result tab uses them)."""
+    return html.Div([
+        label_row("Seeds", info_button(ids.SEEDS_INFO, "repeating over seeds",
+                                       [html.P(p) for p in SEEDS_NOTE])),
+        dbc.RadioItems(id=ids.SEED_MODE, value="single", inline=True, persistence=True,
+                       persistence_type="session",
+                       options=[{"label": v, "value": k} for k, v in SEED_MODES.items()]),
+        # Range settings, shown only for "Range of seeds" (see results_callbacks.show_seed_range)
+        html.Div([
+            dbc.Row([
+                _seed_input(ids.SEED_FIRST, "First seed", 0),
+                _seed_input(ids.SEED_LAST, "Last seed", 9),
+                dbc.Col([
+                    dbc.Label("Band across seeds", className="param-label"),
+                    dbc.Select(id=ids.BAND, value=DEFAULT_BAND, size="sm", persistence=True,
+                               persistence_type="session",
+                               options=[{"label": label, "value": key}
+                                        for key, (label, _, _) in BANDS.items()]),
+                ], xs=6),
+            ], className="g-2 mt-1"),
+            help_line(SEEDS_HINT),
+        ], id=ids.SEED_RANGE, hidden=True),
+    ], className="seed-controls")
+
+
 def results_panel() -> dbc.Card:
     tabs = dbc.Tabs([
         dbc.Tab([
+            html.Div([
+                label_row("Agent"),
+                dcc.Dropdown(id=ids.AGENT, value=ids.ALL_AGENTS, clearable=False, searchable=True,
+                             options=[{"label": ALL_AGENTS_LABEL, "value": ids.ALL_AGENTS}]),
+                help_line(AGENT_HELP),
+            ], className="mt-2 agent-picker"),
             dbc.Switch(id=ids.SHOW_AGENTS, value=True, label="Show individual agents (up to 150)", className="mt-2"),
             dcc.Graph(id=ids.TRAJECTORIES, figure=empty_figure("Running…"), config={"displaylogo": False},
                       className="result-graph"),
         ], label="Opinions over time", tab_id="trajectories"),
         dbc.Tab([
-            html.P("Where the opinions of non-stubborn agents concentrate over time (darker = more "
-                   "agents). Splitting bands reveal polarisation (two groups) or fragmentation "
-                   "(several).", className="param-help mt-2"),
+            html.P(DISTRIBUTION_NOTE, className="param-help mt-2"),
             dcc.Graph(id=ids.DISTRIBUTION, config={"displaylogo": False}, className="result-graph"),
         ], label="Distribution", tab_id="distribution"),
         dbc.Tab(html.Div(id=ids.METRICS, className="mt-2"), label="Metrics", tab_id="metrics"),
         dbc.Tab(html.Div(id=ids.THEORY, className="mt-2"), label="Theory", tab_id="theory"),
         dbc.Tab(html.Div([
-            html.P("Download the simulated trajectories of the last run as a CSV table. To save "
-                   "the configuration itself, use Save file at the top of the Scenario panel.",
-                   className="param-help"),
+            html.P(EXPORT_NOTE, className="param-help"),
             dbc.Button([icon("table", "me-1"), "Trajectories (CSV)"], id=ids.DOWNLOAD_HISTORY,
                        size="sm", color="primary", outline=True),
             dcc.Download(id=ids.HISTORY_FILE),
         ], className="mt-3"), label="Export", tab_id="export"),
     ], id=ids.RESULT_TABS, active_tab="trajectories")
     body = [
+        _seed_controls(),
         html.Div(id=ids.RESULT_HEADER, className="result-header"),
         html.Div(id=ids.STATUS),
         dcc.Loading(tabs, type="dot", delay_show=300),

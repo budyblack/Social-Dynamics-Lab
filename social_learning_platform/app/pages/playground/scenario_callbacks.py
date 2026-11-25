@@ -7,7 +7,7 @@ import binascii
 import json
 import math
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from typing import Any
 
 from dash import (
@@ -24,50 +24,29 @@ from dash import (
 from dash.exceptions import PreventUpdate
 
 from ....core.models import MODELS
-from ....core.network import TOPOLOGIES, WEIGHTINGS
-from ....core.parameters import Parameter, resolve
-from ....core.population import PLACEMENTS, role_counts, share_to_count
+from ....core.network import TOPOLOGIES
+from ....core.parameters import required_number, resolve
+from ....core.population import role_counts, share_to_count
 from ....core.presets import PRESETS
 from ....core.roles import ASSIGNMENT_ORDER, REGULAR, ROLES
-from ....core.scenario import (
-    SCENARIO_PARAMETERS,
-    Scenario,
-    build_population,
-    composition_parameter,
-)
+from ....core.scenario import SCENARIO_PARAMETERS, Scenario
+from ....core.validation import validate_scenario
 from ... import cyto
 from ...components.common import information_badge, reference_markdown, role_options
-from ...components.controls import collect, parameter_controls, parameter_panel
+from ...components.controls import (
+    collect,
+    help_line,
+    info_button,
+    info_id,
+    parameter_controls,
+    parameter_panel,
+)
 from . import ids
-from .layout import INITIAL_LABELS, SEED
+from .texts import INITIAL_LABELS
 
 DEFAULT_PRESET = "consensus"
 # Anything a malformed file can make the decoder raise; turned into a message, never a 500.
 UPLOAD_ERRORS = (ValueError, KeyError, TypeError, AttributeError, IndexError, OverflowError)
-
-
-def required_number(value: Any, param: Parameter) -> int | float:
-    """Value of a numeric control, or ``ValueError`` saying what the control accepts.
-
-    Browsers send ``None`` both for an empty field and for any value the field
-    rejects (out of range, or not a whole number), so ``None`` is an error here,
-    never a cue to substitute a default.
-    """
-    expected = "a whole number" if param.kind == "int" else "a number"
-    message = f"{param.label}: enter {expected} between {param.minimum:g} and {param.maximum:g}."
-    if value is None or isinstance(value, bool):
-        raise ValueError(message)
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
-        raise ValueError(message) from None
-    if not math.isfinite(number) or not param.minimum <= number <= param.maximum:
-        raise ValueError(message)
-    if param.kind == "int":
-        if number != int(number):
-            raise ValueError(message)
-        return int(number)
-    return number
 
 
 def generator_scenario(controls: dict[str, Any]) -> Scenario:
@@ -88,7 +67,7 @@ def generator_scenario(controls: dict[str, Any]) -> Scenario:
         composition=dict(zip(ASSIGNMENT_ORDER, (float(v or 0) for v in controls["shares"]), strict=True)),
         placement=dict(zip(ASSIGNMENT_ORDER, controls["places"], strict=True)),
         steps=required_number(controls["steps"], steps) if "steps" in controls else steps.default,
-        seed=required_number(controls["seed"], SEED),
+        seed=required_number(controls["seed"], SCENARIO_PARAMETERS["seed"]),
     )
 
 
@@ -220,76 +199,6 @@ def parse_positions(positions: Any, n_agents: int) -> dict[str, list[float]] | N
             return None
         parsed[str(int(key))] = [float(value[0]), float(value[1])]
     return parsed if len(parsed) == n_agents else None
-
-
-def _known(registry, key: Any, what: str):
-    if not isinstance(key, str) or key not in registry:
-        available = ", ".join(registry.keys())
-        raise ValueError(f"Unknown {what} '{key}'. Available: {available}.")
-    return registry.get(key)
-
-
-def _check_values(parameters: Iterable[Parameter], values: Any, what: str) -> None:
-    """Reject values a control could not hold (instead of letting them be clipped silently)."""
-    if not isinstance(values, Mapping):
-        raise ValueError(f"The {what} parameters must be a JSON object.")
-    for param in parameters:
-        if param.key not in values:
-            continue
-        value = values[param.key]
-        if param.kind == "choice":
-            if value not in [key for key, _ in param.choices]:
-                raise ValueError(f"{param.label}: '{value}' is not one of the options.")
-        elif param.kind == "bool":
-            if not isinstance(value, bool):
-                raise ValueError(f"{param.label}: expected true or false.")
-        else:
-            required_number(value, param)
-
-
-def validate_scenario(scenario: Scenario) -> Scenario:
-    """Check a scenario read from a file field by field; raise ``ValueError`` with a readable reason."""
-    model = _known(MODELS, scenario.model, "model")
-    topology = _known(TOPOLOGIES, scenario.topology, "topology")
-    if scenario.weighting not in WEIGHTINGS:
-        raise ValueError(f"Unknown trust weighting '{scenario.weighting}'. Available: {', '.join(WEIGHTINGS)}.")
-    _check_values(model.parameters, scenario.model_params, "model")
-    _check_values(topology.parameters, scenario.topology_params, "topology")
-    if not isinstance(scenario.composition, Mapping) or not isinstance(scenario.placement, Mapping):
-        raise ValueError("composition and placement must be JSON objects.")
-    composition = {}
-    for role, share in scenario.composition.items():
-        if role not in ASSIGNMENT_ORDER:
-            raise ValueError(f"Unknown role '{role}' in the composition.")
-        composition[role] = required_number(share, composition_parameter(role))
-    for role, place in scenario.placement.items():
-        if role not in ASSIGNMENT_ORDER or place not in PLACEMENTS:
-            raise ValueError(f"Unknown placement '{place}' for role '{role}'.")
-    scenario = scenario.replace(
-        composition=composition,
-        self_weight=float(required_number(scenario.self_weight, SCENARIO_PARAMETERS["self_weight"])),
-        steps=required_number(scenario.steps, SCENARIO_PARAMETERS["steps"]),
-        seed=required_number(scenario.seed, SEED),
-    )
-    if scenario.network is not None:
-        network = scenario.network
-        weights = [w for _, _, w in network.edges] + list(network.self_weights)
-        if not all(math.isfinite(w) and w >= 0 for w in weights):
-            raise ValueError("Trust weights and self-confidences must be finite numbers ≥ 0.")
-        scenario = scenario.replace(n_agents=network.n_agents)
-    else:
-        scenario = scenario.replace(n_agents=required_number(scenario.n_agents, SCENARIO_PARAMETERS["n_agents"]))
-    for agent, value in scenario.initial_opinions.items():
-        if not 0 <= agent < scenario.n_agents:
-            raise ValueError(f"An initial opinion is given for agent {agent}, but the network has "
-                             f"{scenario.n_agents} agents.")
-        if not 0.0 <= value <= 1.0:
-            raise ValueError(f"The initial opinion of agent {agent} is {value:g}; it must lie in [0, 1].")
-        if model.observable_kind == "belief" and value in (0.0, 1.0):
-            raise ValueError(f"The initial belief in θ* of agent {agent} is {value:g}; in learning "
-                             "models it must lie strictly between 0 and 1.")
-    build_population(scenario, model.roles)  # roles, composition and topology parameters
-    return scenario
 
 
 def decode_upload(contents: str, filename: str | None = None) -> dict:
@@ -498,7 +407,11 @@ def render_model_panel(model, loaded, paint_role):
 def render_topology_panel(topology, loaded):
     spec = TOPOLOGIES.get(topology)
     values = _loaded_values(loaded, "topology_params", "topology", topology)
-    info = [html.Div(spec.description), reference_markdown(spec.reference)]
+    if spec.hint:  # long description: one line here, the rest and the source in the popover
+        full = [html.P(spec.description), reference_markdown(spec.reference)]
+        info = help_line(spec.hint, info_button(info_id(ids.TOPOLOGY), spec.label, full))
+    else:
+        info = [html.Div(spec.description), reference_markdown(spec.reference)]
     return (parameter_panel(spec.parameters, values, ids.TOPOLOGY_PARAM), info, spec.layout,
             (loaded or {}).get("nonce"))
 

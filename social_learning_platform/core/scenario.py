@@ -28,6 +28,7 @@ SCENARIO_PARAMETERS: dict[str, Parameter] = {
                   step=1, help="Size of the population."),
         Parameter("self_weight", "Self-confidence", "float", 1.0, symbol="s", minimum=0.0,
                   maximum=5.0, step=0.1,
+                  hint="Weight of an agent's own opinion, on the same scale as trust weights.",
                   help="Unnormalised weight s of an agent's own opinion, on the same scale as trust "
                        "weights. The effective self-weight is w_ii = s / (s + sum of the agent's "
                        "incoming trust weights): with equal trust (weight 1 per tie), s = 2 makes the "
@@ -36,6 +37,14 @@ SCENARIO_PARAMETERS: dict[str, Parameter] = {
                        "own signals)."),
         Parameter("steps", "Time steps", "int", 200, symbol="T", minimum=1, maximum=MAX_STEPS,
                   step=1, help="How many update rounds are simulated."),
+        Parameter("seed", "Random seed", "int", 0, minimum=0, maximum=10**6, step=1,
+                  hint="Same seed, same run: results are reproducible.",
+                  help="Same seed, same run: results are reproducible. Each source of randomness "
+                       "(ties, trust weights, role placement, initial opinions, events during the "
+                       "run) has its own draws from the seed, so changing one setting redraws only "
+                       "what it controls. For example, switching to heterogeneous trust keeps the "
+                       "ties, the roles and the initial opinions. A new topology or number of agents "
+                       "gives new ties."),
     )
 }
 
@@ -45,6 +54,7 @@ def composition_parameter(role: str) -> Parameter:
     return Parameter(
         role, f"Share of {ROLES[role].label.lower()} agents", "float", 0.0,
         minimum=0.0, maximum=1.0, step=0.01,
+        hint="Fraction of the population, rounded to whole agents.",
         help=f"{ROLES[role].description} The share is rounded to the nearest whole agent (halves up).",
     )
 

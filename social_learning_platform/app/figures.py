@@ -10,6 +10,7 @@ import plotly.graph_objects as go
 from plotly.colors import sample_colorscale
 from plotly.subplots import make_subplots
 
+from ..core.ensemble import BANDS, DEFAULT_BAND, Ensemble, spread
 from ..core.metrics import ALL_UPDATING, METRICS
 from ..core.roles import ROLES
 from ..core.simulation import SimulationResult
@@ -92,6 +93,22 @@ def sampled_agents(n_agents: int) -> np.ndarray:
     return shown
 
 
+def seed_text(seeds: Sequence[int]) -> str:
+    """"seed 3" or "seeds 0–9 (10 runs)"."""
+    if len(seeds) == 1:
+        return f"seed {seeds[0]}"
+    return f"seeds {seeds[0]}–{seeds[-1]} ({len(seeds)} runs)"
+
+
+def _finish_trajectories(fig: go.Figure, current_time: float | None, label: str) -> go.Figure:
+    """Time marker (always ``shapes[0]``, moved by patches), axes and hover mode."""
+    if current_time is not None:
+        fig.add_vline(x=current_time, line=dict(color=TEXT_MUTED, width=1))
+    fig.update_layout(hovermode="closest", xaxis_title="Time step", yaxis_title=label)
+    fig.update_yaxes(range=[-0.02, 1.02])
+    return fig
+
+
 def trajectories(
     result: SimulationResult,
     show_agents: bool,
@@ -122,25 +139,106 @@ def trajectories(
             line=dict(width=2.5 if show_agents else 2, color=ROLE_COLORS[role]),
             hovertemplate=f"{ROLES[role].label} mean<br>t=%{{x}}<br>%{{y:.3f}}<extra></extra>",
         ))
-    if current_time is not None:
-        fig.add_vline(x=current_time, line=dict(color=TEXT_MUTED, width=1))
-    fig.update_layout(hovermode="closest", xaxis_title="Time step",
-                      yaxis_title=result.model.observable_label)
-    fig.update_yaxes(range=[-0.02, 1.02])
-    return fig
+    return _finish_trajectories(fig, current_time, result.model.observable_label)
 
 
-def distribution(result: SimulationResult, bins: int = 40) -> go.Figure:
-    """Share of non-stubborn agents at each opinion level over time (where opinions concentrate)."""
+def _spread_traces(
+    fig: go.Figure,
+    times: np.ndarray,
+    series: np.ndarray,
+    seeds: Sequence[int],
+    name: str,
+    color: str,
+    band: str,
+    show_runs: bool,
+) -> None:
+    """Mean over seeds (bold), quantile band (shaded) and, optionally, each seed (thin).
+
+    ``series`` has shape ``(seeds, frames)``; with one seed only its line is drawn.
+    """
+    if series.shape[0] == 1:
+        fig.add_trace(go.Scatter(
+            x=times, y=series[0], mode="lines", name=name, legendgroup=name,
+            line=dict(width=2, color=color),
+            hovertemplate=f"{name}<br>t=%{{x}}<br>%{{y:.3f}}<extra></extra>"))
+        return
+    summary = spread(series, band)
+    if show_runs:
+        for seed, values in zip(seeds, series):
+            fig.add_trace(go.Scatter(
+                x=times, y=values, mode="lines", legendgroup=name, showlegend=False,
+                line=dict(width=1, color=_rgba(color, 0.3)),
+                hovertemplate=f"{name}, seed {seed}<br>t=%{{x}}<br>%{{y:.3f}}<extra></extra>"))
+    fig.add_trace(go.Scatter(
+        x=np.concatenate([times, times[::-1]]), y=np.concatenate([summary.high, summary.low[::-1]]),
+        mode="lines", fill="toself", fillcolor=_rgba(color, 0.18), line=dict(width=0),
+        hoverinfo="skip", showlegend=False, legendgroup=name))
+    fig.add_trace(go.Scatter(
+        x=times, y=summary.mean, mode="lines", name=name, legendgroup=name,
+        line=dict(width=2.5, color=color),
+        customdata=np.column_stack([summary.median, summary.low, summary.high]),
+        hovertemplate=(f"{name}<br>t=%{{x}}<br>mean %{{y:.3f}} · median %{{customdata[0]:.3f}}"
+                       "<br>band %{customdata[1]:.3f} to %{customdata[2]:.3f}<extra></extra>")))
+
+
+def ensemble_trajectories(
+    ensemble: Ensemble,
+    show_lines: bool,
+    current_time: float | None,
+    node_ids: Sequence[str] | None = None,
+    agent: int | None = None,
+    band: str = DEFAULT_BAND,
+) -> go.Figure:
+    """Opinions over time for one or several seeds, for every role or for one agent.
+
+    One seed and no agent: the single-run plot (``trajectories``). Several seeds: each line
+    is the mean over seeds, with a shaded quantile band; ``show_lines`` adds one thin line
+    per seed. ``agent`` (an agent index) restricts the plot to that agent.
+    """
+    result, seeds = ensemble.reference, ensemble.seeds
+    if agent is None and ensemble.is_single:
+        return trajectories(result, show_lines, current_time, node_ids)
+    fig = go.Figure()
+    times, roles = ensemble.times, ensemble.roles
+    band_label = BANDS[band][0].lower()
+    if agent is not None:
+        name = f"Agent {_ids(node_ids, len(roles))[agent]} ({ROLES[roles[agent]].label})"
+        _spread_traces(fig, times, ensemble.agent_series(agent), seeds, name,
+                       ROLE_COLORS[roles[agent]], band, show_lines)
+        if not ensemble.is_single:
+            _note(fig, f"{name}, {seed_text(seeds)}: line = mean, band = {band_label}"
+                  + (", thin lines = each seed" if show_lines else ""))
+        fig.update_layout(showlegend=True)
+    else:
+        for role, members in result.population.groups().items():
+            _spread_traces(fig, times, ensemble.group_series(members), seeds,
+                           f"{ROLES[role].label} (mean of {members.size})", ROLE_COLORS[role], band,
+                           show_lines)
+        _note(fig, f"Role averages, {seed_text(seeds)}: line = mean over seeds, band = {band_label}"
+              + (", thin lines = each seed" if show_lines else ""))
+    return _finish_trajectories(fig, current_time, result.model.observable_label)
+
+
+def distribution(source: SimulationResult | Ensemble, bins: int = 40) -> go.Figure:
+    """Share of non-stubborn agents at each opinion level over time (where opinions concentrate).
+
+    For several seeds the agents of every run are pooled: each cell is the share of
+    (agent, seed) pairs at that level.
+    """
+    ensemble = source if isinstance(source, Ensemble) else Ensemble((source,))
+    result = ensemble.reference
     agents = result.updating_agents
     edges = np.linspace(0, 1, bins + 1)
-    counts = np.stack([np.histogram(frame[agents], bins=edges)[0] for frame in result.observable])
-    share = counts.T / max(1, agents.size)
+    pooled = ensemble.observables[:, :, agents].transpose(1, 0, 2).reshape(len(ensemble.times), -1)
+    counts = np.stack([np.histogram(frame, bins=edges)[0] for frame in pooled])
+    share = counts.T / max(1, pooled.shape[1])
     centres = (edges[:-1] + edges[1:]) / 2
     # t = 0 is often a single spike (identical priors); cap the scale so later frames stay visible.
     zmax = max(0.05, float(np.quantile(share[:, 1:] if share.shape[1] > 1 else share, 0.995)))
     peak = float(share.max()) if share.size else 0.0
     title = f"Share of the {agents.size} non-stubborn agents"
+    if not ensemble.is_single:
+        title += f"<br>pooled over {len(ensemble.runs)} seeds"
     if peak > zmax:
         at = result.times[int(np.unravel_index(np.argmax(share), share.shape)[1])]
         title += f"<br>(colour saturates at {zmax:.0%};<br>highest share {peak:.0%}, at t = {at})"
@@ -148,7 +246,8 @@ def distribution(result: SimulationResult, bins: int = 40) -> go.Figure:
         x=result.times, y=centres, z=share, colorscale=DENSITY_SCALE, zmin=0, zmax=zmax,
         colorbar=dict(title=dict(text=title, font=dict(size=11)), thickness=10, outlinewidth=0,
                       tickformat=".0%"),
-        hovertemplate="t=%{x}<br>value≈%{y:.3f}<br>%{z:.1%} of non-stubborn agents<extra></extra>",
+        hovertemplate=("t=%{x}<br>value≈%{y:.3f}<br>%{z:.1%} of non-stubborn agents"
+                       + ("" if ensemble.is_single else " (all seeds)") + "<extra></extra>"),
     ))
     fig.update_layout(xaxis_title="Time step", yaxis_title=result.model.observable_label)
     return fig

@@ -22,7 +22,7 @@ ROLE_COLORS: dict[str, str] = {
     REGULAR: "#9a9890",
     INFORMED: "#2a78d6",
     STUBBORN: "#eb6834",
-    MISINFORMED: "#1baf7a",
+    MISINFORMED: "#b2df8a",
 }
 # Aggregate "all non-stubborn agents" series: a dark neutral, distinct from every role colour
 # (OKLab ΔE ≥ 26 against each role under normal, protan, deutan and tritan vision).

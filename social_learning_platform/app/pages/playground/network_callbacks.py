@@ -12,6 +12,7 @@ from dash.exceptions import PreventUpdate
 
 from ....core.models import MODELS
 from ....core.network import TOPOLOGIES
+from ....core.parameters import required_number
 from ....core.roles import REGULAR
 from ....core.scenario import SCENARIO_PARAMETERS, Scenario, build_population
 from ... import cyto
@@ -26,15 +27,14 @@ from .inspector import (
     node_title,
     non_negative,
 )
-from .layout import MODES
 from .scenario_callbacks import (
     GENERATOR_STATE,
     SETTING_INPUTS,
     generator_scenario,
     network_signature,
     parse_positions,
-    required_number,
 )
+from .texts import MODES
 
 INSPECTOR_COMMANDS = (ids.APPLY, ids.DELETE, ids.REVERSE)
 SETTING_IDS = {ids.TOPOLOGY, ids.N_AGENTS, ids.WEIGHTING, ids.SELF_WEIGHT, ids.SEED,

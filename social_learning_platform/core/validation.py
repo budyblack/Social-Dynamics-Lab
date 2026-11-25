@@ -1,0 +1,72 @@
+"""Validation of scenarios that come from outside the program (e.g. a saved file).
+
+Every value is checked against what the corresponding control accepts, so an
+invalid value is reported with a readable reason instead of being clipped.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Mapping
+from typing import Any
+
+from .models import MODELS
+from .network import TOPOLOGIES, WEIGHTINGS
+from .parameters import check_values, required_number
+from .population import PLACEMENTS
+from .registry import Registry
+from .roles import ASSIGNMENT_ORDER
+from .scenario import SCENARIO_PARAMETERS, Scenario, build_population, composition_parameter
+
+
+def _known(registry: Registry, key: Any, what: str):
+    """Entry ``key`` of ``registry``, or ``ValueError`` listing the available keys."""
+    if not isinstance(key, str) or key not in registry:
+        available = ", ".join(registry.keys())
+        raise ValueError(f"Unknown {what} '{key}'. Available: {available}.")
+    return registry.get(key)
+
+
+def validate_scenario(scenario: Scenario) -> Scenario:
+    """Check a scenario read from a file field by field; raise ``ValueError`` with a readable reason."""
+    model = _known(MODELS, scenario.model, "model")
+    topology = _known(TOPOLOGIES, scenario.topology, "topology")
+    if scenario.weighting not in WEIGHTINGS:
+        raise ValueError(f"Unknown trust weighting '{scenario.weighting}'. Available: {', '.join(WEIGHTINGS)}.")
+    check_values(model.parameters, scenario.model_params, "model")
+    check_values(topology.parameters, scenario.topology_params, "topology")
+    if not isinstance(scenario.composition, Mapping) or not isinstance(scenario.placement, Mapping):
+        raise ValueError("composition and placement must be JSON objects.")
+    composition = {}
+    for role, share in scenario.composition.items():
+        if role not in ASSIGNMENT_ORDER:
+            raise ValueError(f"Unknown role '{role}' in the composition.")
+        composition[role] = required_number(share, composition_parameter(role))
+    for role, place in scenario.placement.items():
+        if role not in ASSIGNMENT_ORDER or place not in PLACEMENTS:
+            raise ValueError(f"Unknown placement '{place}' for role '{role}'.")
+    scenario = scenario.replace(
+        composition=composition,
+        self_weight=float(required_number(scenario.self_weight, SCENARIO_PARAMETERS["self_weight"])),
+        steps=required_number(scenario.steps, SCENARIO_PARAMETERS["steps"]),
+        seed=required_number(scenario.seed, SCENARIO_PARAMETERS["seed"]),
+    )
+    if scenario.network is not None:
+        network = scenario.network
+        weights = [w for _, _, w in network.edges] + list(network.self_weights)
+        if not all(math.isfinite(w) and w >= 0 for w in weights):
+            raise ValueError("Trust weights and self-confidences must be finite numbers ≥ 0.")
+        scenario = scenario.replace(n_agents=network.n_agents)
+    else:
+        scenario = scenario.replace(n_agents=required_number(scenario.n_agents, SCENARIO_PARAMETERS["n_agents"]))
+    for agent, value in scenario.initial_opinions.items():
+        if not 0 <= agent < scenario.n_agents:
+            raise ValueError(f"An initial opinion is given for agent {agent}, but the network has "
+                             f"{scenario.n_agents} agents.")
+        if not 0.0 <= value <= 1.0:
+            raise ValueError(f"The initial opinion of agent {agent} is {value:g}; it must lie in [0, 1].")
+        if model.observable_kind == "belief" and value in (0.0, 1.0):
+            raise ValueError(f"The initial belief in θ* of agent {agent} is {value:g}; in learning "
+                             "models it must lie strictly between 0 and 1.")
+    build_population(scenario, model.roles)  # roles, composition and topology parameters
+    return scenario
