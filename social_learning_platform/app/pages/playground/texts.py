@@ -43,7 +43,9 @@ MODES = {
 # --- Network panel: tooltips --------------------------------------------------------------
 APPLY_SETTINGS_HELP = ("Apply the changed trust, self-confidence and role settings to the network "
                        "as drawn, keeping your other edits.")
-REGENERATE_HELP = "Build a new network from the Scenario settings, discarding the hand edits."
+REGENERATE_HELP = ("Build a new network from the Scenario settings, discarding the hand edits. A "
+                   "network loaded from a guided example or a file is restored as it was loaded, "
+                   "unless the topology or the number of agents has changed.")
 ADD_AGENT_HELP = ("Add an unconnected agent with the self-confidence set in the Network section "
                   "(in Paint mode, with the selected role).")
 LAYOUT_HELP = "Choose a layout, then click ↻ to rearrange the picture"
@@ -72,6 +74,12 @@ REVERSE_HELP = ("Make the tie run the other way, keeping its trust weight. On a 
                 "directions swap their trust weights.")
 # Own parameter values of the inspected agent or tie, by kind of selection.
 LOCAL_TITLES = {"node": "This agent's own values", "edge": "This tie's own values"}
+BELIEF_NETWORK_TITLE = "Belief network A"
+LOCAL_SHARE_NOTE = ("The normalised value is the share of the listener's attention this weight gets "
+                    "in that network: the weight divided by the listener's total weight there, its "
+                    "weight on itself included. Editing one updates the other, keeping the "
+                    "listener's other weights fixed. It is unknown while some of these weights are "
+                    "drawn at random, which happens only when the simulation runs.")
 LOCAL_HINT = "Empty: the scenario value is used. Click Apply to save."
 LOCAL_SCENARIO_OPTION = "As in the scenario"
 LOCAL_NOTE = ("A value set here replaces the scenario value for this agent or tie only, and stays when "

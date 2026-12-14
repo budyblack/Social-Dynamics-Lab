@@ -8,7 +8,7 @@ means adding a single module that registers one class.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, ClassVar, Literal
 
@@ -88,6 +88,9 @@ class OpinionModel(ABC):
         self.rng = streams.get(DYNAMICS)
         self.weights = population.influence_matrix()
         self.stubborn = population.mask(STUBBORN)
+        # Values of the local parameters this run uses, own or not (shown by the inspector).
+        self.values_used: dict[str, np.ndarray] = {}
+        self.tie_values_used: dict[str, dict[tuple[int, int], float]] = {}
         self.prepare()
         return self.initial_state()
 
@@ -104,13 +107,21 @@ class OpinionModel(ABC):
         for agent, local in population.agent_params.items():
             if key in local and population.roles[agent] in roles:
                 values[agent] = local[key]
+        self.values_used[key] = values
         return values
 
     def tie_values(self, key: str, ties: np.ndarray) -> np.ndarray:
         """Value of local parameter ``key`` for each tie ``(source, target)`` of ``ties``."""
         local = self.population.tie_params
-        return np.array([local.get((int(u), int(v)), {}).get(key, self.params[key]) for u, v in ties],
-                        dtype=float)
+        values = np.array([local.get((int(u), int(v)), {}).get(key, self.params[key]) for u, v in ties],
+                          dtype=float)
+        self.record_tie_values(key, ties, values)
+        return values
+
+    def record_tie_values(self, key: str, ties: Iterable, values: Iterable[float]) -> None:
+        """Keep the value of ``key`` used on each tie ``(source, target)`` of ``ties``."""
+        used = self.tie_values_used.setdefault(key, {})
+        used.update({(int(u), int(v)): float(w) for (u, v), w in zip(ties, values, strict=True)})
 
     def custom_values(self, key: str, *stream: str, target: int | None = None) -> np.ndarray:
         """Values per agent from the agent groups of the ``"distribution"`` parameter ``key``.

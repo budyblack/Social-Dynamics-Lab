@@ -63,6 +63,10 @@ class TheoryReport:
     belief_std: np.ndarray = field(default_factory=lambda: np.array([]))
     drift: dict[int, float] = field(default_factory=dict)
     spectral_radius: float | None = None
+    # Shared-interpretations model only: rates with interpretations kept private (A' = I) and the
+    # consensus interpretation ℓ*, shape (states, signals); None when interpretations stay private.
+    benchmark_drift: dict[int, float] = field(default_factory=dict)
+    consensus: np.ndarray | None = None
 
 
 def expected_drift(model: LogLinearSocialLearning, wrong_state: int) -> np.ndarray:
@@ -73,7 +77,7 @@ def expected_drift(model: LogLinearSocialLearning, wrong_state: int) -> np.ndarr
     return model.arrival_probs * (source * log_ratio).sum(axis=1)
 
 
-def _perron_vector(matrix: np.ndarray) -> np.ndarray | None:
+def stationary_distribution(matrix: np.ndarray) -> np.ndarray | None:
     """Unique stationary distribution v (vᵀA = vᵀ, Σv = 1), or None if not unique."""
     n = len(matrix)
     system = matrix.T - np.eye(n)
@@ -94,8 +98,8 @@ def analyze(result: SimulationResult, tail_fraction: float = TAIL_FRACTION) -> T
     model = result.model
     if not isinstance(model, LogLinearSocialLearning):
         return TheoryReport(
-            False, "Theoretical predictions are available only for the log-linear learning model, "
-                   "whose log-belief ratios evolve linearly.")
+            False, "Theoretical predictions are available only for the log-linear and "
+                   "shared-interpretations learning models.")
     if model.params["mixing_decay"] != 0:
         return TheoryReport(
             False, "The predictions assume constant network weights: set the mixing decay γ to 0.")
@@ -168,7 +172,7 @@ def analyze(result: SimulationResult, tail_fraction: float = TAIL_FRACTION) -> T
             spectral_radius=radius,
         )
 
-    centrality = _perron_vector(weights)
+    centrality = stationary_distribution(weights)
     if centrality is None:
         return TheoryReport(
             False,

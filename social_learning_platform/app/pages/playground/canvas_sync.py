@@ -23,8 +23,8 @@ ROLE_PARTS = ("composition", "placement")
 STRUCTURAL = {"topology": "Topology", "topology_params": "Topology parameters",
               "n_agents": "Number of agents"}
 
-BUILT, EDITED, PENDING = "built", "edited", "pending"
-STATUS_COLORS = {BUILT: None, EDITED: "secondary", PENDING: "warning"}  # Bootstrap alert colours
+BUILT, DRAWN, EDITED, PENDING = "built", "drawn", "edited", "pending"
+STATUS_COLORS = {BUILT: None, DRAWN: None, EDITED: "secondary", PENDING: "warning"}  # Bootstrap alert colours
 
 
 @dataclass(frozen=True)
@@ -96,11 +96,18 @@ def applied_signature(canvas: Mapping[str, Any], current: Mapping[str, Any],
 
 
 def status(edited: bool, applicable: Sequence[Change] = (),
-           structural: Sequence[str] = ()) -> tuple[str, str]:
-    """State and text of the status bar above the canvas."""
+           structural: Sequence[str] = (), drawn: bool = False) -> tuple[str, str]:
+    """State and text of the status bar above the canvas.
+
+    ``drawn``: the canvas is still the network drawn for a guided example.
+    """
     if not edited:
         return BUILT, ("Built from the Scenario settings: changing the network, the agents or the "
                        "seed rebuilds it.")
+    if drawn and not applicable and not structural:
+        return DRAWN, ("Built from the Scenario settings, then edited in the inspector for this "
+                       "example. Changes to the network or agent settings are listed here before "
+                       "they are applied to it.")
     if not applicable and not structural:
         return EDITED, ("Edited by hand: 'Scenario' changes to the network or agent settings are no longer "
                         "applied automatically.")

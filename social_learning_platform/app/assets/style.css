@@ -113,6 +113,8 @@ body {
 /* Inspector: own parameter values of the agent or tie, set apart from its network values */
 .local-title { font-size: 0.78rem; font-weight: 600; color: var(--text-secondary);
                border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; margin-bottom: 4px; }
+.network-title { border-top: none; margin-top: 0; padding-top: 0; }
+.belief-title:empty { display: none; }
 .network-status-text .alert { margin-bottom: 0; }
 .network-status-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
 .network-status-actions:not(:has(> span:not([hidden]))) { display: none; }
@@ -145,6 +147,8 @@ body {
 
 /* Learn */
 .model-description { font-size: 0.95rem; line-height: 1.6; }
+.model-description table { margin: 0.5rem 0 1rem; border-collapse: collapse; }
+.model-description th, .model-description td { padding: 0.25rem 0.75rem; border-bottom: 1px solid var(--bs-border-color); text-align: center; }
 .param-table table { width: 100%; font-size: 0.85rem; border-collapse: collapse; }
 .param-table th, .param-table td { border-bottom: 1px solid var(--line); padding: 6px 8px; vertical-align: top; }
 

@@ -14,8 +14,10 @@ import numpy as np
 # Stream names. Changing any of these strings changes every run that uses the stream.
 TOPOLOGY = "topology"  # graph structure (passed to the networkx generators)
 TRUST = "trust"  # heterogeneous trust weights, one per ordered pair of agents
+INTERPRETATION_TRUST = "interpretation_trust"  # random weights of the interpretation network
 ROLES = "roles"  # tie-breaking order for role placement, one stream per role
 INITIAL = "initial"  # initial opinions / beliefs
+ACCURACY = "accuracy"  # heterogeneous signal accuracies, one per agent
 ATTACK = "attack"  # wrong states targeted by stubborn and misinformed agents
 DYNAMICS = "dynamics"  # random events during the run (signals, meetings)
 

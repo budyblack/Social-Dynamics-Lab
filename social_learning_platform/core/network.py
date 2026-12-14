@@ -7,6 +7,7 @@ influence matrix ``W`` this is entry ``W[v, u]``.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -171,8 +172,15 @@ def _scale_free(n: int, p: dict[str, Any], rng: np.random.Generator) -> nx.Graph
     return nx.barabasi_albert_graph(n, min(p["m"], n - 1), seed=_seed(rng))
 
 
+def community_sizes(n: int, share: float) -> list[int]:
+    """Sizes of the two groups: the first has ``share`` of the agents (rounded down), and each
+    has at least one agent."""
+    first = min(max(math.floor(n * share + 1e-9), 1), n - 1)
+    return [first, n - first]
+
+
 def _communities(n: int, p: dict[str, Any], rng: np.random.Generator) -> nx.Graph:
-    sizes = [n // 2, n - n // 2]
+    sizes = community_sizes(n, p.get("share", 0.5))
     probs = [[p["p_in"], p["p_out"]], [p["p_out"], p["p_in"]]]
     return nx.stochastic_block_model(sizes, probs, seed=_seed(rng))
 
@@ -295,8 +303,9 @@ for _topology in (
     ),
     Topology(
         "communities", "Two communities",
-        "Two groups of (almost) equal size: ties are drawn independently, with probability p_in "
-        "inside a group and p_out between groups (a two-block stochastic block model). Dense "
+        "Two groups, agents 0 to n₁ − 1 and the rest: ties are drawn independently, with "
+        "probability p_in inside a group and p_out between groups (a two-block stochastic block "
+        "model). Dense "
         "in-group and sparse between-group ties are the structural ingredient often associated "
         "with echo chambers; on its own the network does not make the groups hold different "
         "opinions.",
@@ -308,6 +317,10 @@ for _topology in (
             Parameter("p_out", "Between-group tie probability", "float", 0.02, symbol="p_{out}",
                       minimum=0.0, maximum=1.0, step=0.01,
                       help="Probability of a tie between members of different communities."),
+            Parameter("share", "Share of the first group", "float", 0.5, symbol="n_1/n",
+                      minimum=0.1, maximum=0.9, step=0.05,
+                      help="Fraction of the agents in the first group, agents 0 to n₁ − 1, "
+                           "rounded down. 0.5 gives two groups of (almost) equal size."),
         ),
         reference=(
             "Holland, P. W., Laskey, K. B., & Leinhardt, S. (1983). Stochastic blockmodels: "

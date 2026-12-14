@@ -81,12 +81,18 @@ def help_line(text: Any, info: list | None = None, className: str = "") -> html.
     return html.Div([text, *(info or [])], className=f"param-help help-line {className}".strip())
 
 
+def wrap_type(group: str) -> str:
+    """Id type of the wrappers of a group's controls, which ``shown_when`` hides."""
+    return f"{group}-wrap"
+
+
 def parameter_control(param: Parameter, value: Any, component_id: str | dict,
-                      addon: Any = None) -> html.Div:
+                      addon: Any = None, hidden: bool = False) -> html.Div:
     """Labelled control with the parameter's symbol and plain-language help.
 
     With a ``hint``, the hint is shown and the full ``help`` is in the info popover;
     without one, ``help`` itself is shown. ``addon`` is placed right of the input.
+    A pattern id (``{"type", "key"}``) gives the wrapper the id ``wrap_type(type)``.
     """
     info = (info_button(info_id(component_id), param.label, param.help)
             if param.hint and param.help else None)
@@ -101,7 +107,9 @@ def parameter_control(param: Parameter, value: Any, component_id: str | dict,
             control,
             help_line(text) if text else None,
         ],
-        className="param-control",
+        className="param-control", hidden=hidden,
+        **({"id": {"type": wrap_type(component_id["type"]), "key": param.key}}
+           if isinstance(component_id, dict) else {}),
     )
 
 
@@ -110,6 +118,7 @@ def parameter_controls(parameters: Iterable[Parameter], values: Mapping[str, Any
     """Controls of ``parameters``; a ``"distribution"`` one becomes the editor of its owner."""
     parameters = list(parameters)
     owned = {p.owner: p for p in parameters if p.kind == "distribution"}
+    shown_with = {**{p.key: p.default for p in parameters}, **values}
     controls = []
     for p in parameters:
         if p.kind == "distribution":
@@ -121,7 +130,8 @@ def parameter_controls(parameters: Iterable[Parameter], values: Mapping[str, Any
         addon = (distribution_editor(editor, values.get(editor.key, editor.default), group,
                                      axis_label=p.label) if editor else None)
         controls.append(parameter_control(p, values.get(p.key, p.default),
-                                          {"type": group, "key": p.key}, addon))
+                                          {"type": group, "key": p.key}, addon,
+                                          hidden=not p.shown(shown_with)))
     return controls
 
 

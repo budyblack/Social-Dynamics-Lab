@@ -42,6 +42,7 @@ from ...components.controls import (
     info_id,
     parameter_controls,
     parameter_panel,
+    wrap_type,
 )
 from . import ids
 from .texts import INITIAL_LABELS
@@ -197,9 +198,12 @@ def scenario_key(scenario: Scenario, edited: bool | None) -> dict[str, Any]:
 
 
 def matches(scenario: Scenario, edited: bool | None, example: Scenario) -> bool:
-    """Whether ``scenario`` (network ``edited`` by hand or not) is still the generated ``example``."""
+    """Whether ``scenario`` (network ``edited`` by hand or not) is still ``example``.
+
+    An example with an explicit network loads as hand-edited, like a scenario file.
+    """
     try:
-        return scenario_key(scenario, edited) == scenario_key(example, False)
+        return scenario_key(scenario, edited) == scenario_key(example, example.is_explicit)
     except (ValueError, TypeError):
         return False  # an invalid value is a change too
 
@@ -457,6 +461,20 @@ def share_context(elements, model_values, model_ids, editors):
     """
     agents = [int(n["data"]["id"]) for n in cyto.nodes(elements or []) if str(n["data"]["id"]).isdigit()]
     return [editor.context_data(agents, collect(model_ids, model_values))] * len(editors)
+
+
+@callback(
+    Output({"type": wrap_type(ids.MODEL_PARAM), "key": ALL}, "hidden"),
+    Input({"type": ids.MODEL_PARAM, "key": ALL}, "value"),
+    State({"type": ids.MODEL_PARAM, "key": ALL}, "id"),
+    State({"type": wrap_type(ids.MODEL_PARAM), "key": ALL}, "id"),
+    State(ids.MODEL, "value"),
+)
+def show_used_parameters(model_values, model_ids, wraps, model):
+    """Hide the model parameters that the current choices leave unused (``shown_when``)."""
+    values = {**{p.key: p.default for p in MODELS.get(model).parameters}, **collect(model_ids, model_values)}
+    specs = {p.key: p for p in MODELS.get(model).parameters}
+    return [w["key"] in specs and not specs[w["key"]].shown(values) for w in wraps]
 
 
 @callback(

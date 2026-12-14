@@ -158,6 +158,7 @@ def _inspector() -> html.Div:
         html.Div(id=ids.NODE_TITLE, className="fw-semibold mb-2"),
         dbc.Label("Role", className="param-label"),
         dbc.Select(id=ids.NODE_ROLE, options=role_options(ROLES), size="sm"),
+        html.Div(id=ids.NODE_BELIEF_TITLE, className="local-title belief-title"),
         dbc.Row([
             dbc.Col([dbc.Label([self_param.label, " ", symbol(self_param.symbol), " (≥ 0)"],
                                className="param-label mt-2"),
@@ -178,6 +179,7 @@ def _inspector() -> html.Div:
     ], id=ids.NODE_PANEL, hidden=True)
     edge_panel = html.Div([
         html.Div(id=ids.EDGE_TITLE, className="fw-semibold mb-2"),
+        html.Div(id=ids.EDGE_BELIEF_TITLE, className="local-title belief-title network-title"),
         dbc.Row([
             dbc.Col([dbc.Label("Trust weight (≥ 0)", className="param-label"),
                      dbc.Input(id=ids.EDGE_WEIGHT, type="number", min=0, step="any", size="sm")], xs=6),

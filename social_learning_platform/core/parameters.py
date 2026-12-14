@@ -43,6 +43,9 @@ class Parameter:
     ``distributions.DistributionPlan``). ``minimum`` and ``maximum`` bound the values it
     draws, ``owner`` is the key of the choice parameter that selects it, and ``layout`` is
     the key of what each row defines (``distributions.LAYOUTS``).
+
+    ``shown_when`` is ``(key, values)`` for a parameter used only while the choice parameter
+    ``key`` has one of ``values``. The panel hides it otherwise.
     """
 
     key: str
@@ -60,6 +63,14 @@ class Parameter:
     hint: str = ""
     owner: str = ""
     layout: str = "single"
+    shown_when: tuple[str, tuple[Any, ...]] | None = None
+
+    def shown(self, values: Mapping[str, Any]) -> bool:
+        """Whether the parameter is used given the other parameter ``values``."""
+        if self.shown_when is None:
+            return True
+        key, allowed = self.shown_when
+        return values.get(key) in allowed
 
     @property
     def is_numeric(self) -> bool:
@@ -103,12 +114,23 @@ class LocalParameter:
 
     ``parameter`` describes the value; its key is the model parameter it replaces, if any.
     ``roles`` are the agents that can hold one; a tie parameter has none. ``options``, if
-    set, lists the allowed values given the model parameters.
+    set, lists the allowed values given the model parameters. ``fallback``, if set, describes
+    the value used without an own one (default: the model parameter with the same key), and
+    ``applies``, if set, tells whether the value is used at all, both given the model parameters.
+    ``section``, if set, names the part of the model the value belongs to (such as a second
+    network), under which the inspector groups it.
     """
 
     parameter: Parameter
     roles: tuple[str, ...] = ()
     options: Options | None = None
+    fallback: Callable[[Mapping[str, Any]], str] | None = None
+    applies: Callable[[Mapping[str, Any]], bool] | None = None
+    section: str | None = None
+
+    def used(self, context: Mapping[str, Any]) -> bool:
+        """Whether the model uses this value given the model parameters ``context``."""
+        return self.applies is None or self.applies(context)
 
     @property
     def key(self) -> str:

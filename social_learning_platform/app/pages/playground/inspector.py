@@ -11,6 +11,12 @@ from dash import ALL, Input, Output, State, callback, ctx, html, no_update
 from dash.exceptions import PreventUpdate
 
 from ....core.models import MODELS
+from ....core.models.shared_interpretations import (
+    LOCAL_INTERPRETATION_SELF_WEIGHT,
+    LOCAL_INTERPRETATION_WEIGHT,
+    scenario_interpretation_self_weight,
+    scenario_interpretation_weight,
+)
 from ....core.parameters import LocalParameter, resolve
 from ....core.roles import REGULAR, ROLES
 from ... import cyto
@@ -18,7 +24,14 @@ from ...components.common import compact_alert
 from ...components.controls import collect, help_line, info_button, info_id, symbol
 from ...state import RESULTS
 from . import ids
-from .texts import LOCAL_HINT, LOCAL_NOTE, LOCAL_SCENARIO_OPTION, LOCAL_TITLES
+from .texts import (
+    BELIEF_NETWORK_TITLE,
+    LOCAL_HINT,
+    LOCAL_NOTE,
+    LOCAL_SCENARIO_OPTION,
+    LOCAL_SHARE_NOTE,
+    LOCAL_TITLES,
+)
 
 SHARE_DIGITS = 6  # normalised weights are shown and compared rounded
 STALE_SELECTION = "The selected agent or tie is no longer in the network: select it again."
@@ -179,6 +192,7 @@ def inspect(tap_node, tap_edge, mode, elements, selection, result, **_triggers):
 # --- Own parameter values of the inspected agent or tie ---------------------------------------
 
 LOCAL_GROUPS = {"node": (ids.NODE_LOCAL, ids.NODE_LOCAL_PARAM), "edge": (ids.EDGE_LOCAL, ids.EDGE_LOCAL_PARAM)}
+SHARE_GROUPS = {"node": ids.NODE_LOCAL_SHARE, "edge": ids.EDGE_LOCAL_SHARE}
 
 
 def model_context(model: str, model_ids: list, model_values: list) -> dict[str, Any]:
@@ -192,39 +206,87 @@ def _choice_key(param: LocalParameter, value: Any, context: dict[str, Any]) -> A
     return next((key for key, _ in param.options(context) if str(key) == str(value)), value)
 
 
-def _local_control(param: LocalParameter, value: Any, context: dict[str, Any], group: str) -> Any:
+def _is_number(text: Any) -> bool:
+    try:
+        float(text)
+    except (TypeError, ValueError):
+        return False
+    return True
+
+
+def _local_control(param: LocalParameter, value: Any, context: dict[str, Any], group: str,
+                   used: float | None = None) -> Any:
+    """Field for an own value; without one it shows the scenario's, or ``used``, the value the
+    last run used, when the scenario only says where it comes from (e.g. drawn)."""
     component_id = {"type": group, "key": param.key}
     if param.options is not None:
-        options = [{"label": label, "value": str(key)} for key, label in param.options(context)]
+        choices = param.options(context)
+        options = [{"label": label, "value": str(key)} for key, label in choices]
         if value is not None and str(value) not in {o["value"] for o in options}:
             options.append({"label": f"{value} (not available)", "value": str(value)})
+        scenario = LOCAL_SCENARIO_OPTION
+        shown = next((label for key, label in choices if used is not None and key == used), None)
+        if shown:
+            scenario = f"{scenario}: {shown}"
         return dbc.Select(id=component_id, size="sm", value="" if value is None else str(value),
-                          options=[{"label": LOCAL_SCENARIO_OPTION, "value": ""}, *options])
-    scenario = context.get(param.key)
-    placeholder = f"{scenario:g} (scenario)" if isinstance(scenario, (int, float)) else "scenario"
+                          options=[{"label": scenario, "value": ""}, *options])
+    scenario = param.fallback(context) if param.fallback else context.get(param.key)
+    if isinstance(scenario, (int, float)):
+        scenario = f"{scenario:g}"
+    if used is not None and scenario and not _is_number(scenario):
+        placeholder = f"{used:.4g} ({scenario})"
+    else:
+        placeholder = f"{scenario} (scenario)" if scenario else "scenario"
     # no min/max: an out-of-range value must reach the server and be reported
     return dbc.Input(id=component_id, type="number", step="any", size="sm", value=value,
                      placeholder=placeholder)
 
 
+def _share_control(kind: str, key: str, share: float | None, used: float | None = None) -> dbc.Col:
+    """Normalised twin of an own weight. While it depends on weights drawn at random it is
+    empty, showing ``used``, its value in the last run, if known."""
+    placeholder = None if share is not None else "random" if used is None else f"{used:.4g} (random)"
+    # no min/max: an out-of-range value must reach the server and be reported
+    field = dbc.Input(id={"type": SHARE_GROUPS[kind], "key": key}, type="number", step="any",
+                      size="sm", value=share, placeholder=placeholder)
+    return dbc.Col([dbc.Label("Normalised, 0 to 1", className="param-label"), field], xs=6)
+
+
 def local_fields(kind: str, params: tuple[LocalParameter, ...], local: dict[str, Any],
-                 context: dict[str, Any]) -> list:
-    """Fields for the own values ``local`` of the inspected agent or tie (none if ``params`` is empty)."""
+                 context: dict[str, Any], shares: Mapping[str, float | None] | None = None,
+                 used: Mapping[str, float] | None = None) -> list:
+    """Fields for the own values ``local`` of the inspected agent or tie that the model uses
+    (none if there are no such values).
+
+    Values with a section are grouped under its title. A key of ``shares`` gets a normalised
+    field next to it, holding the given value. ``used`` holds the values the last run used
+    (``share:<key>`` for a normalised one).
+    """
+    params = tuple(p for p in params if p.used(context))
     if not params:
         return []
+    shares, used = shares or {}, used or {}
     container, group = LOCAL_GROUPS[kind]
-    columns = [
-        dbc.Col([dbc.Label([p.parameter.label, " ", symbol(p.parameter.symbol)], className="param-label"),
-                 _local_control(p, local.get(p.key), context, group)], xs=6)
-        for p in params
-    ]
+    sections: dict[str | None, list[LocalParameter]] = {}
+    for p in params:
+        sections.setdefault(p.section, []).append(p)
+    fields = []
+    for section in sorted(sections, key=lambda s: s is not None):  # the model's own values first
+        columns = []
+        for p in sections[section]:
+            columns.append(dbc.Col([dbc.Label([p.parameter.label, " ", symbol(p.parameter.symbol)],
+                                              className="param-label"),
+                                    _local_control(p, local.get(p.key), context, group,
+                                                   used.get(p.key))], xs=6))
+            if p.key in shares:
+                columns.append(_share_control(kind, p.key, shares[p.key], used.get(f"share:{p.key}")))
+        fields += [html.Div(section or LOCAL_TITLES[kind], className="local-title"),
+                   dbc.Row(columns, className="g-2")]
     note = [html.P(LOCAL_NOTE), *(html.P([html.Strong(p.parameter.label), ": ", p.parameter.help])
                                   for p in params)]
-    return [
-        html.Div(LOCAL_TITLES[kind], className="local-title"),
-        dbc.Row(columns, className="g-2"),
-        help_line(LOCAL_HINT, info_button(info_id(container), "own values", note)),
-    ]
+    if shares:
+        note.append(html.P(LOCAL_SHARE_NOTE))
+    return [*fields, help_line(LOCAL_HINT, info_button(info_id(container), "own values", note))]
 
 
 def read_local(params: tuple[LocalParameter, ...], field_ids: list, values: list,
@@ -257,17 +319,144 @@ def read_local(params: tuple[LocalParameter, ...], field_ids: list, values: list
     Input({"type": ids.MODEL_PARAM, "key": ALL}, "value"),
     State({"type": ids.MODEL_PARAM, "key": ALL}, "id"),
     State(ids.GRAPH, "elements"),
+    Input(ids.RESULT, "data"),
 )
-def show_local_fields(selection, role, model, model_values, model_ids, elements):
-    """Fields for the own values the model lets the inspected agent (in the chosen role) or tie hold."""
+def show_local_fields(selection, role, model, model_values, model_ids, elements, result=None):
+    """Fields for the own values the model lets the inspected agent (in the chosen role) or tie
+    hold, showing the values the last run used where the scenario does not give a number."""
     element = find_element(elements or [], (selection or {}).get("id"))
     if element is None:
         return [], []
     spec, context = MODELS.get(model), model_context(model, model_ids, model_values)
     local = element["data"].get(cyto.LOCAL) or {}
+    used = _values_used(result, model, element)
     if cyto.is_node(element):
-        return local_fields("node", spec.local_parameters_for(role or REGULAR), local, context), []
-    return [], local_fields("edge", spec.local_parameters_for(None), local, context)
+        params = spec.local_parameters_for(role or REGULAR)
+        shares = {}
+        if LOCAL_INTERPRETATION_SELF_WEIGHT in params and LOCAL_INTERPRETATION_SELF_WEIGHT.used(context):
+            shares[LOCAL_INTERPRETATION_SELF_WEIGHT.key] = _interpretation_self_share(
+                elements, element["data"]["id"], context, local.get(LOCAL_INTERPRETATION_SELF_WEIGHT.key))
+        return local_fields("node", params, local, context, shares, used), []
+    params = spec.local_parameters_for(None)
+    shares = {}
+    if LOCAL_INTERPRETATION_WEIGHT in params and LOCAL_INTERPRETATION_WEIGHT.used(context):
+        data = element["data"]
+        shares[LOCAL_INTERPRETATION_WEIGHT.key] = _interpretation_share(
+            elements, data["source"], data["target"], context, local.get(LOCAL_INTERPRETATION_WEIGHT.key))
+    return [], local_fields("edge", params, local, context, shares, used)
+
+
+def _values_used(result: str | None, model: str, element: Mapping[str, Any]) -> dict[str, float]:
+    """Values of the local parameters the last run used for the agent or tie ``element``, if
+    that run was of ``model`` and had it; ``share:<key>`` holds the normalised A' weight."""
+    run = RESULTS.get(result) if result else None
+    if run is None or run.result.model.key != model:
+        return {}
+    simulated, index = run.result.model, {node: i for i, node in enumerate(run.node_ids)}
+    matrix = getattr(simulated, "interpretation_weights", None)
+    data = element["data"]
+    if cyto.is_node(element):
+        agent = index.get(str(data["id"]))
+        if agent is None:
+            return {}
+        used = {key: values[agent].item() for key, values in simulated.values_used.items()}
+        if matrix is not None:
+            used[f"share:{LOCAL_INTERPRETATION_SELF_WEIGHT.key}"] = float(matrix[agent, agent])
+        return used
+    source, target = index.get(str(data["source"])), index.get(str(data["target"]))
+    if source is None or target is None:
+        return {}
+    used = {key: ties[(source, target)] for key, ties in simulated.tie_values_used.items()
+            if (source, target) in ties}
+    if matrix is not None:
+        used[f"share:{LOCAL_INTERPRETATION_WEIGHT.key}"] = float(matrix[target, source])
+    return used
+
+
+@callback(
+    Output(ids.NODE_BELIEF_TITLE, "children"),
+    Output(ids.EDGE_BELIEF_TITLE, "children"),
+    Input(ids.SELECTION, "data"),
+    Input(ids.NODE_ROLE, "value"),
+    Input(ids.MODEL, "value"),
+    Input({"type": ids.MODEL_PARAM, "key": ALL}, "value"),
+    State({"type": ids.MODEL_PARAM, "key": ALL}, "id"),
+)
+def show_belief_title(selection, role, model, model_values, model_ids):
+    """Name the belief network above the agent's self-confidence or the tie's trust weight when
+    the agent (in the chosen role) or tie also has values in another network."""
+    kind = (selection or {}).get("kind")
+    if kind not in ("node", "edge"):
+        return None, None
+    context = model_context(model, model_ids, model_values)
+    params = MODELS.get(model).local_parameters_for((role or REGULAR) if kind == "node" else None)
+    title = BELIEF_NETWORK_TITLE if any(p.section and p.used(context) for p in params) else None
+    return (title, None) if kind == "node" else (None, title)
+
+
+# --- Interpretation network A' (shared-interpretations model) ---------------------------------
+
+def _interpretation_weight(data: Mapping[str, Any], context: Mapping[str, Any]) -> float | None:
+    """A' weight of a tie: its own value, else the scenario's (``None``: drawn at random)."""
+    own = (data.get(cyto.LOCAL) or {}).get(LOCAL_INTERPRETATION_WEIGHT.key)
+    if own is not None:
+        return float(own)
+    return scenario_interpretation_weight(context, float(data.get("weight", 1.0)))
+
+
+def _interpretation_self_weight(elements: cyto.Elements, node_id: str,
+                                context: Mapping[str, Any]) -> float:
+    """A' weight of an agent on itself: its own value, else the scenario's."""
+    data = (find_element(elements, node_id) or {}).get("data", {})
+    own = (data.get(cyto.LOCAL) or {}).get(LOCAL_INTERPRETATION_SELF_WEIGHT.key)
+    if own is not None:
+        return float(own)
+    return scenario_interpretation_self_weight(context, float(data.get("self_weight", 1.0)))
+
+
+def _interpretation_trust(elements: cyto.Elements, target: str, context: Mapping[str, Any],
+                          excluding: str | None = None) -> float | None:
+    """Total A' weight the listener ``target`` gives to others, the tie from ``excluding`` left
+    out (``None``: some of it is drawn at random)."""
+    total = 0.0
+    for edge in cyto.edges(elements):
+        data = edge["data"]
+        if data["target"] == target and data["source"] not in (target, excluding):
+            weight = _interpretation_weight(data, context)
+            if weight is None:
+                return None
+            total += weight
+    return total
+
+
+def _interpretation_rest(elements: cyto.Elements, source: str, target: str,
+                         context: Mapping[str, Any]) -> float | None:
+    """What the listener ``target`` weighs in A' besides the tie from ``source`` (``None``: random)."""
+    trust = _interpretation_trust(elements, target, context, excluding=source)
+    return None if trust is None else trust + _interpretation_self_weight(elements, target, context)
+
+
+def _interpretation_self_share(elements: cyto.Elements, node_id: str, context: Mapping[str, Any],
+                               weight: Any) -> float | None:
+    """Normalised A' weight of an agent on itself with own value ``weight`` (``None``: the scenario's)."""
+    if weight is None or weight == "":
+        weight = _interpretation_self_weight(elements, node_id, context)
+    trust = _interpretation_trust(elements, node_id, context)
+    if trust is None or not _valid_weight(weight):
+        return None
+    return round(cyto.normalised_self_weight(float(weight), trust), SHARE_DIGITS)
+
+
+def _interpretation_share(elements: cyto.Elements, source: str, target: str,
+                          context: Mapping[str, Any], weight: Any) -> float | None:
+    """Normalised A' weight of a tie with own value ``weight`` (``None``: the scenario's)."""
+    if weight is None or weight == "":
+        tie = find_element(elements, f"{source}>{target}")
+        weight = _interpretation_weight(tie["data"], context) if tie else None
+    rest = _interpretation_rest(elements, source, target, context)
+    if weight is None or rest is None or not _valid_weight(weight):
+        return None
+    return round(cyto.normalised_weight(float(weight), rest), SHARE_DIGITS)
 
 
 def _valid_weight(value: Any) -> bool:
@@ -349,4 +538,88 @@ def sync_self_weight(self_weight, share, elements, selection):
         ctx.triggered_id == ids.NODE_SELF, self_weight, share,
         share_of=lambda s: _self_share_of(elements, node_id, s),
         weight_for=lambda share_, current: cyto.self_weight_for_share(share_, trust, current),
+    )
+
+
+INTERPRETATION_WEIGHT_ID = {"type": ids.EDGE_LOCAL_PARAM, "key": LOCAL_INTERPRETATION_WEIGHT.key}
+INTERPRETATION_SHARE_ID = {"type": ids.EDGE_LOCAL_SHARE, "key": LOCAL_INTERPRETATION_WEIGHT.key}
+
+
+@callback(
+    Output(INTERPRETATION_WEIGHT_ID, "value", allow_duplicate=True),
+    Output(INTERPRETATION_SHARE_ID, "value", allow_duplicate=True),
+    Output(ids.INSPECTOR_MESSAGE, "children", allow_duplicate=True),
+    Input(INTERPRETATION_WEIGHT_ID, "value"),
+    Input(INTERPRETATION_SHARE_ID, "value"),
+    State(ids.GRAPH, "elements"),
+    State(ids.SELECTION, "data"),
+    State(ids.MODEL, "value"),
+    State({"type": ids.MODEL_PARAM, "key": ALL}, "value"),
+    State({"type": ids.MODEL_PARAM, "key": ALL}, "id"),
+    prevent_initial_call=True,
+)
+def sync_interpretation_weight(weight, share, elements, selection, model, model_values, model_ids):
+    """Keep the selected tie's interpretation weight and its normalised value in step."""
+    if not selection or selection.get("kind") != "edge":
+        raise PreventUpdate
+    source, _, target = selection["id"].partition(">")
+    elements = elements or []
+    context = model_context(model, model_ids, model_values)
+    weight_changed = ctx.triggered_id == INTERPRETATION_WEIGHT_ID
+    rest = _interpretation_rest(elements, source, target, context)
+    if weight_changed and (weight is None or weight == "" or rest is None):
+        # Scenario value or random weights: the share follows, it cannot be edited back.
+        new_share = _interpretation_share(elements, source, target, context, weight)
+        if new_share == share:
+            raise PreventUpdate
+        return no_update, new_share, no_update
+    if not weight_changed and rest is None:
+        return no_update, no_update, compact_alert(
+            "The normalised weight is unknown while this listener's other interpretation weights "
+            "are drawn at random: set the interpretation weight instead.")
+    return _sync_weight_and_share(
+        weight_changed, weight, share,
+        share_of=lambda w: round(cyto.normalised_weight(float(w), rest), SHARE_DIGITS),
+        weight_for=lambda s, current: cyto.weight_for_share(s, rest, current),
+    )
+
+
+INTERPRETATION_SELF_ID = {"type": ids.NODE_LOCAL_PARAM, "key": LOCAL_INTERPRETATION_SELF_WEIGHT.key}
+INTERPRETATION_SELF_SHARE_ID = {"type": ids.NODE_LOCAL_SHARE, "key": LOCAL_INTERPRETATION_SELF_WEIGHT.key}
+
+
+@callback(
+    Output(INTERPRETATION_SELF_ID, "value", allow_duplicate=True),
+    Output(INTERPRETATION_SELF_SHARE_ID, "value", allow_duplicate=True),
+    Output(ids.INSPECTOR_MESSAGE, "children", allow_duplicate=True),
+    Input(INTERPRETATION_SELF_ID, "value"),
+    Input(INTERPRETATION_SELF_SHARE_ID, "value"),
+    State(ids.GRAPH, "elements"),
+    State(ids.SELECTION, "data"),
+    State(ids.MODEL, "value"),
+    State({"type": ids.MODEL_PARAM, "key": ALL}, "value"),
+    State({"type": ids.MODEL_PARAM, "key": ALL}, "id"),
+    prevent_initial_call=True,
+)
+def sync_interpretation_self_weight(weight, share, elements, selection, model, model_values, model_ids):
+    """Keep the selected agent's interpretation self-confidence and its normalised value in step."""
+    if not selection or selection.get("kind") != "node":
+        raise PreventUpdate
+    node_id, elements = selection["id"], elements or []
+    context = model_context(model, model_ids, model_values)
+    weight_changed = ctx.triggered_id == INTERPRETATION_SELF_ID
+    trust = _interpretation_trust(elements, node_id, context)
+    if weight_changed and (weight is None or weight == "" or trust is None):
+        new_share = _interpretation_self_share(elements, node_id, context, weight)
+        if new_share == share:
+            raise PreventUpdate
+        return no_update, new_share, no_update
+    if not weight_changed and trust is None:
+        return no_update, no_update, compact_alert(
+            "The normalised value is unknown while this agent's interpretation weights are drawn "
+            "at random: set its interpretation self-confidence instead.")
+    return _sync_weight_and_share(
+        weight_changed, weight, share,
+        share_of=lambda w: round(cyto.normalised_self_weight(float(w), trust), SHARE_DIGITS),
+        weight_for=lambda s, current: cyto.self_weight_for_share(s, trust, current),
     )

@@ -43,7 +43,7 @@ SCALAR_PARAMETERS = (
              "Two camps, mixed: each agent independently joins the 0.25 or the 0.75 camp with "
              "probability 1/2, whatever its place in the network. Two camps, split: agents "
              "0 to n/2 − 1 (rounded down) join the 0.25 camp and the rest the 0.75 camp. On "
-             "'Two communities' each community is one camp. In both camp options an opinion is "
+             "'Two communities' with equal groups each community is one camp. In both camp options an opinion is "
              f"drawn from a normal distribution with standard deviation {CAMP_NOISE} around its "
              "camp. Centrist: normal around 0.5 with standard deviation 0.12. Values are then "
              "clipped to [0, 1]. Custom: split the agents into groups and choose the "

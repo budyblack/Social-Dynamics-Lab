@@ -15,6 +15,7 @@ from dash.exceptions import PreventUpdate
 from ....core.ensemble import BANDS, DEFAULT_BAND, Ensemble, run_ensemble, seed_range, spread
 from ....core.metrics import ALL_UPDATING, Metric, metrics_of, summarize
 from ....core.models import MODELS
+from ....core.models.social_learning import state_label
 from ....core.roles import ROLES, STUBBORN
 from ....core.scenario import Scenario
 from ....core.simulation import SimulationResult
@@ -28,6 +29,7 @@ from .texts import ALL_AGENTS_LABEL
 
 INTEGER_METRICS = {"consensus_time", "learning_time", "clusters"}
 EMPTY_MESSAGE = "Run a simulation to see results."
+SUBSCRIPTS = str.maketrans("0123456789", "₀₁₂₃₄₅₆₇₈₉")
 # Components created inside the Theory tab by ``show_theory`` (not part of the static layout).
 THEORY_VIEW = ids.THEORY_VIEW
 THEORY_GRAPH = ids.THEORY_GRAPH
@@ -417,6 +419,11 @@ def theory_tiles(report: TheoryReport) -> list[html.Div]:
             f"{d:+.4f}",
             "Positive: the truth wins against this state. Negative: it loses."
             + (" The smallest rate decides the regime." if decides else "")))
+    for k, d in report.benchmark_drift.items():
+        tiles.append(stat_tile(
+            f"Rate against {figures.state_name(k)} without sharing interpretations", f"{d:+.4f}",
+            "The same rate if every agent kept its initial interpretation (A' = I). A sign "
+            "different from the rate with sharing means that sharing changes what is learned."))
     k = report.worst_state
     if report.regime in ("learning", "mislearning") and k is not None:
         rates, drift = report.empirical_phi[k], report.drift[k]
@@ -426,6 +433,24 @@ def theory_tiles(report: TheoryReport) -> list[html.Div]:
             f"{agree} / {rates.size}",
             "Sign of φᵢ,T / T at the final step compared with the predicted rate."))
     return tiles
+
+
+def consensus_table(consensus: np.ndarray) -> list:
+    """Consensus interpretation ℓ*(ω|θ): one row per state, one column per signal."""
+    states, signals = consensus.shape
+    header = html.Thead(html.Tr([html.Th("ℓ*(ω | θ)")]
+                                + [html.Th(f"ω{str(j + 1).translate(SUBSCRIPTS)}") for j in range(signals)]))
+    rows = html.Tbody([
+        html.Tr([html.Td(state_label(k))] + [html.Td(f"{consensus[k, j]:.3f}") for j in range(signals)])
+        for k in range(states)
+    ])
+    return [
+        html.H3("Consensus interpretation", className="section-title small-title"),
+        html.P("What every agent ends up expecting under each state: the probability of each "
+               "signal. Signal ω₁ points at θ*, ω₂ at θ¹, and so on. Signals beyond the d-th point "
+               "at no state.", className="param-help"),
+        dbc.Table([header, rows], size="sm", hover=True, className="metrics-table"),
+    ]
 
 
 @callback(Output(ids.THEORY, "children"), Input(ids.RESULT, "data"))
@@ -455,6 +480,7 @@ def show_theory(result):
         dbc.Badge(title, color=color, className="mb-2 regime-badge"),
         html.P(report.message, className="param-help"),
         html.Div(theory_tiles(report), className="stat-grid"),
+        *(consensus_table(report.consensus) if report.consensus is not None else []),
         selector,
         dcc.Graph(id=THEORY_GRAPH,
                   figure=figures.theory_comparison(report, run.result.roles, run.node_ids, views[0]["value"]),

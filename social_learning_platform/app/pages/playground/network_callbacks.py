@@ -10,6 +10,7 @@ from typing import Any
 from dash import ALL, Input, Output, State, callback, ctx, html, no_update
 from dash.exceptions import PreventUpdate
 
+from ....core import PRESETS
 from ....core.models import MODELS
 from ....core.network import TOPOLOGIES
 from ....core.parameters import required_number
@@ -106,12 +107,14 @@ def network_info(elements: cyto.Elements) -> str:
 
 
 def network_status(edited: bool, applicable: Sequence[canvas_sync.Change] = (),
-                   structural: Sequence[str] = ()) -> dict[str, Any]:
+                   structural: Sequence[str] = (), drawn: bool = False) -> dict[str, Any]:
     """Status bar outputs: message and button visibility."""
-    state, text = canvas_sync.status(edited, applicable, structural)
+    state, text = canvas_sync.status(edited, applicable, structural, drawn)
     color = canvas_sync.STATUS_COLORS[state]
     message = html.Div(text, className="param-help") if color is None else compact_alert(text, color)
-    return dict(network_message=message, apply_hidden=not applicable, regenerate_hidden=not edited)
+    # On an example's own network Regenerate only matters once its ties no longer fit the settings.
+    regenerate = edited and not (drawn and not structural)
+    return dict(network_message=message, apply_hidden=not applicable, regenerate_hidden=not regenerate)
 
 
 # --- Settings changes ------------------------------------------------------------------------
@@ -123,13 +126,19 @@ def _is_settings_change(req: Request) -> bool:
     return req.trigger in SETTING_IDS or (req.trigger is None and bool(req.elements))
 
 
+def _behind_load(req: Request) -> bool:
+    """Whether the canvas still belongs to an earlier load than the latest one."""
+    nonce = (req.kw.get("loaded") or {}).get("nonce")
+    return nonce is not None and req.source.get("loaded") != nonce
+
+
 def _settings_status(req: Request) -> dict[str, Any] | None:
     """Status outputs if the canvas is kept, ``None`` if it must be rebuilt."""
     current = network_signature(generator_scenario(req.kw))
     if req.source.get("edited"):
         applicable, structural = canvas_sync.pending_changes(current, req.source.get("signature"),
                                                              req.allowed)
-        return network_status(True, applicable, structural)
+        return network_status(True, applicable, structural, bool(req.source.get("drawn")))
     if current == req.source.get("signature"):
         return network_status(False)
     return None
@@ -137,13 +146,45 @@ def _settings_status(req: Request) -> dict[str, Any] | None:
 
 # --- Actions ---------------------------------------------------------------------------------
 
-def _source(req: Request, signature: dict[str, Any], edited: bool) -> dict[str, Any]:
-    """Network source record; ``loaded`` names the load it belongs to (see ``mark_custom``)."""
-    return {"signature": signature, "edited": edited, "loaded": (req.kw.get("loaded") or {}).get("nonce")}
+def _source(req: Request, signature: dict[str, Any], edited: bool, drawn: bool = False) -> dict[str, Any]:
+    """Network source record; ``loaded`` names the load it belongs to (see ``mark_custom``).
+
+    ``drawn``: the canvas is the network drawn for a guided example, not edited since.
+    """
+    return {"signature": signature, "edited": edited, "drawn": drawn,
+            "loaded": (req.kw.get("loaded") or {}).get("nonce")}
+
+
+def _drawn(loaded: Mapping[str, Any], scenario: Scenario, edited: bool) -> bool:
+    """Whether a loaded canvas is the explicit network of a guided example."""
+    return edited and scenario.is_explicit and loaded.get("preset") in PRESETS
+
+
+def _loaded_network(req: Request, current: dict[str, Any]) -> tuple[Scenario, bool] | None:
+    """The loaded scenario and its edited flag, if it holds a network the settings cannot rebuild.
+
+    That is a hand-edited explicit network (an example or a file) whose ties are still described
+    by the current structural settings (topology, its parameters, number of agents).
+    """
+    loaded = req.kw.get("loaded") or {}
+    if not loaded.get("scenario"):
+        return None
+    scenario = Scenario.from_dict(loaded["scenario"])
+    edited = scenario.is_explicit if loaded.get("edited") is None else bool(loaded["edited"])
+    if not (scenario.is_explicit and edited):
+        return None
+    original = network_signature(scenario)
+    if any(current[key] != original[key] for key in canvas_sync.STRUCTURAL):
+        return None
+    return scenario, edited
 
 
 def _generate(req: Request) -> Edit:
     scenario = generator_scenario(req.kw)
+    if req.trigger == ids.GENERATE:
+        restored = _loaded_network(req, network_signature(scenario))
+        if restored is not None:
+            return _restore(req, *restored)
     return Edit(_elements_for(scenario, req.kw["layout_name"]), None, layout=_fit_layout(),
                 source=_source(req, network_signature(scenario), False),
                 status=network_status(False), **NEW_NETWORK)
@@ -151,13 +192,30 @@ def _generate(req: Request) -> Edit:
 
 def _load(req: Request) -> Edit:
     loaded = req.kw["loaded"]
+    if req.trigger == ids.LOADED and not _behind_load(req):
+        raise PreventUpdate  # a settings event of this load already put its network on the canvas
     scenario = Scenario.from_dict(loaded["scenario"])
     elements = _elements_for(scenario, TOPOLOGIES.get(scenario.topology).layout, loaded.get("positions"))
     # An explicit network counts as hand-edited unless the file says otherwise.
     edited = scenario.is_explicit if loaded.get("edited") is None else bool(loaded["edited"])
+    drawn = _drawn(loaded, scenario, edited)
     return Edit(elements, None, layout=_fit_layout(),
-                source=_source(req, network_signature(scenario), edited),
-                status=network_status(edited), **NEW_NETWORK)
+                source=_source(req, network_signature(scenario), edited, drawn),
+                status=network_status(edited, drawn=drawn), **NEW_NETWORK)
+
+
+def _restore(req: Request, scenario: Scenario, edited: bool) -> Edit:
+    """The loaded explicit network again, discarding later edits; changed settings stay pending."""
+    loaded = req.kw["loaded"]
+    elements = cyto.restrict_roles(
+        _elements_for(scenario, TOPOLOGIES.get(scenario.topology).layout, loaded.get("positions")),
+        req.allowed)
+    signature = network_signature(scenario)
+    applicable, _ = canvas_sync.pending_changes(network_signature(generator_scenario(req.kw)), signature,
+                                                req.allowed)
+    drawn = _drawn(loaded, scenario, edited)
+    return Edit(elements, None, layout=_fit_layout(), source=_source(req, signature, edited, drawn),
+                status=network_status(edited, applicable, drawn=drawn), **NEW_NETWORK)
 
 
 def _apply_settings(req: Request) -> Edit:
@@ -279,6 +337,16 @@ def _request(kw: Mapping[str, Any]) -> Request:
                    kw["selection"] or {}, kw["source"] or {})
 
 
+def _first_edit_status(req: Request) -> dict[str, Any]:
+    """Status after the first hand edit of an example's network: settings may already be pending."""
+    try:
+        current = network_signature(generator_scenario(req.kw))
+    except (ValueError, TypeError):
+        return network_status(True)
+    return network_status(True, *canvas_sync.pending_changes(current, req.source.get("signature"),
+                                                             req.allowed))
+
+
 def _error_output(req: Request, settings_change: bool) -> str:
     if settings_change or req.trigger in (None, ids.GENERATE, ids.APPLY_SETTINGS):
         return "network_message"
@@ -290,9 +358,11 @@ def _outputs(edit: Edit, req: Request) -> dict[str, Any]:
     rerun = changed if edit.rerun is None else edit.rerun
     source, status = edit.source, {**dict.fromkeys(STATUS_OUTPUTS, no_update), **edit.status}
     if edit.hand_edit and changed and not edit.replaced and req.source:
-        source = {**req.source, "edited": True}
+        source = {**req.source, "edited": True, "drawn": False}
         if not req.source.get("edited"):
             status = network_status(True)  # nothing is pending before the first edit
+        elif req.source.get("drawn"):
+            status = _first_edit_status(req)
     inspector = (inspector_view(edit.elements, req.selection) if edit.refresh_inspector
                  else {**dict.fromkeys(INSPECTOR_FIELDS, no_update), "node_title": edit.title})
     return dict(
@@ -368,7 +438,11 @@ def edit_network(**kw):
     req = _request(kw)
     settings_change = _is_settings_change(req)
     try:
-        if settings_change:
+        if settings_change and _behind_load(req):
+            # Loading changes the settings too, and their event can arrive first: comparing them
+            # with the previous canvas would rebuild or keep the wrong network.
+            edit = _load(req)
+        elif settings_change:
             status = _settings_status(req)
             if status is not None:
                 return {**QUIET, **status}
