@@ -1,4 +1,4 @@
-"""Assignment of agent roles onto a network."""
+"""Assignment of agent roles and traits onto a network."""
 
 from __future__ import annotations
 
@@ -9,10 +9,11 @@ from typing import Any
 
 import numpy as np
 
+from .channels import Channel
 from .network import Network
 from .randomness import ROLES as ROLES_STREAM
 from .randomness import Streams
-from .roles import ASSIGNMENT_ORDER, REGULAR, ROLES
+from .roles import ASSIGNMENT_ORDER, REGULAR, ROLES, TRAITS
 
 PLACEMENTS: dict[str, str] = {
     "random": "Random",
@@ -28,8 +29,10 @@ PLACEMENT_HELP = (
 
 @dataclass
 class Population:
-    """A network together with the role of every agent.
+    """A network together with the role and traits of every agent.
 
+    ``network`` holds the drawn ties; ``channel_network`` gives the ties a channel uses.
+    ``traits`` maps each trait to a boolean mask over agents (absent: nobody has it).
     ``agent_params`` and ``tie_params`` hold the local parameter values set on single
     agents (by index) and ties (by ``(source, target)``).
     """
@@ -39,16 +42,28 @@ class Population:
     initial_opinions: dict[int, float]
     agent_params: dict[int, dict[str, Any]] = field(default_factory=dict)
     tie_params: dict[tuple[int, int], dict[str, Any]] = field(default_factory=dict)
+    traits: dict[str, np.ndarray] = field(default_factory=dict)
 
     @property
     def n_agents(self) -> int:
         return self.network.n_agents
 
-    def influence_matrix(self) -> np.ndarray:
-        return self.network.influence_matrix()
+    def mask(self, group: str) -> np.ndarray:
+        """Agents with role or trait ``group``."""
+        if group in TRAITS:
+            return self.traits.get(group, np.zeros(self.n_agents, dtype=bool))
+        return self.roles == group
 
-    def mask(self, role: str) -> np.ndarray:
-        return self.roles == role
+    def trait_agents(self) -> dict[str, list[int]]:
+        """Agent indices holding each trait (the form an explicit scenario stores)."""
+        return {trait: np.flatnonzero(mask).tolist() for trait, mask in self.traits.items()}
+
+    def stubborn_in(self, channel: Channel) -> np.ndarray:
+        return self.mask(channel.stubborn)
+
+    def channel_network(self, channel: Channel) -> Network:
+        """The drawn network without the ties agents stubborn in ``channel`` listen through."""
+        return self.network.without_listening(self.stubborn_in(channel))
 
     def groups(self) -> dict[str, np.ndarray]:
         """Agent indices per role, for roles that are present."""
@@ -69,7 +84,7 @@ def role_counts(n_agents: int, composition: Mapping[str, float], allowed: Iterab
 
     Each share is rounded to the nearest whole agent (halves up). Raises
     ``ValueError`` if the counts exceed the population; the UI should call this
-    same function to validate a composition.
+    same function to validate a composition. Traits are not counted: they go on top of roles.
     """
     allowed = set(allowed)
     counts = {
@@ -108,6 +123,30 @@ def assign_roles(
         if counts.get(role):
             _place(network, roles, role, counts[role], placement.get(role, "random"), streams)
     return roles
+
+
+def assign_traits(
+    network: Network,
+    composition: Mapping[str, float],
+    placement: Mapping[str, str],
+    streams: Streams,
+    traits: Iterable[str],
+) -> dict[str, np.ndarray]:
+    """Mask per trait: each takes its share of agents, of any role, in its placement order."""
+    return {trait: place_trait(network, trait, composition.get(trait, 0.0),
+                               placement.get(trait, "random"), streams)
+            for trait in traits}
+
+
+def place_trait(network: Network, trait: str, share: float, placement: str,
+                streams: Streams) -> np.ndarray:
+    """Mask of the agents given ``trait``: the first of its placement order."""
+    count = share_to_count(network.n_agents, share)
+    if count > network.n_agents:
+        raise ValueError(f"{TRAITS[trait].label}: the share is more than the whole population.")
+    mask = np.zeros(network.n_agents, dtype=bool)
+    mask[_priority(network, placement, streams.get(ROLES_STREAM, trait))[:count]] = True
+    return mask
 
 
 def reassign_role(

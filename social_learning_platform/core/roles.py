@@ -1,7 +1,8 @@
-"""Agent roles shared by every model.
+"""Agent roles and traits shared by every model.
 
 Each model declares which roles it supports; ``regular`` is always present
-and absorbs the agents not assigned to any other role.
+and absorbs the agents not assigned to any other role. Roles exclude each other.
+A trait is held on top of a role: stubbornness in a model's extra channel.
 """
 
 from __future__ import annotations
@@ -43,9 +44,25 @@ ROLES: dict[str, Role] = {
     STUBBORN: Role(
         STUBBORN,
         "Stubborn",
-        "Never changes its opinion, but still influences those who listen to it.",
+        "Never changes its opinion (in learning models its belief, without signals) and listens "
+        "to nobody, but still influences those who listen to it.",
     ),
 }
 
 # Order in which non-regular roles are placed on the network.
 ASSIGNMENT_ORDER: tuple[str, ...] = (STUBBORN, MISINFORMED, INFORMED)
+
+STUBBORN_INTERPRETATIONS = "stubborn_interpretations"
+
+TRAITS: dict[str, Role] = {
+    STUBBORN_INTERPRETATIONS: Role(
+        STUBBORN_INTERPRETATIONS,
+        "Stubborn in interpretations",
+        "Keeps its initial interpretation and still shares it: it listens to nobody in the "
+        "interpretation network. An agent of any role can have it.",
+    ),
+}
+
+# Every key of a scenario's composition and placement: roles, then traits.
+GROUPS: dict[str, Role] = {**ROLES, **TRAITS}
+GROUP_ORDER: tuple[str, ...] = (*ASSIGNMENT_ORDER, *TRAITS)

@@ -1,6 +1,6 @@
 """Component ids of the playground page (single source of truth)."""
 
-from ....core.roles import ASSIGNMENT_ORDER
+from ....core.roles import GROUP_ORDER
 from ...state import SESSION_STORE
 
 # Scenario panel
@@ -41,10 +41,12 @@ STEPS = "pg-steps"
 AUTO_RUN = "pg-auto-run"
 RUN = "pg-run"
 
-SHARE = {role: f"pg-share-{role}" for role in ASSIGNMENT_ORDER}
-PLACE = {role: f"pg-place-{role}" for role in ASSIGNMENT_ORDER}
-ROLE_ROW = {role: f"pg-role-row-{role}" for role in ASSIGNMENT_ORDER}
-ROLE_PARAMS = {role: f"pg-role-params-{role}" for role in ASSIGNMENT_ORDER}
+# One row per role or trait (share, placement, label, parameters)
+SHARE = {group: f"pg-share-{group}" for group in GROUP_ORDER}
+PLACE = {group: f"pg-place-{group}" for group in GROUP_ORDER}
+ROLE_ROW = {group: f"pg-role-row-{group}" for group in GROUP_ORDER}
+ROLE_LABEL = {group: f"pg-role-label-{group}" for group in GROUP_ORDER}
+ROLE_PARAMS = {group: f"pg-role-params-{group}" for group in GROUP_ORDER}
 NETWORK_MODEL_PARAMS = "pg-network-model-params"
 AGENT_MODEL_PARAMS = "pg-agent-model-params"
 
@@ -62,6 +64,8 @@ PENDING = "pg-pending"
 VERSION = "pg-version"
 NETWORK_INFO = "pg-network-info"
 COLOR_BY = "pg-color-by"
+CHANNEL = "pg-channel"  # channel whose network the canvas shows
+CHANNEL_WRAP = "pg-channel-wrap"  # hidden for models with a single channel
 LEGEND = "pg-legend"
 
 # Inspector
@@ -70,6 +74,8 @@ INSPECTOR_EMPTY = "pg-insp-empty"
 NODE_PANEL = "pg-insp-node"
 NODE_TITLE = "pg-insp-node-title"
 NODE_ROLE = "pg-insp-role"
+NODE_STUBBORN = "pg-insp-stubborn"  # channels the agent is stubborn in
+NODE_STUBBORN_WRAP = "pg-insp-stubborn-wrap"  # hidden for models with a single channel
 NODE_SELF = "pg-insp-self"
 NODE_SELF_SHARE = "pg-insp-self-share"
 NODE_INITIAL = "pg-insp-initial"
@@ -88,6 +94,7 @@ EDGE_LOCAL = "pg-insp-edge-local"  # the tie's own parameter values
 EDGE_LOCAL_PARAM = "pg-insp-edge-local-param"
 EDGE_LOCAL_SHARE = "pg-insp-edge-local-share"  # normalised value of a tie's own weight
 EDGE_BELIEF_TITLE = "pg-insp-edge-belief-title"  # shown when the model has a second network
+EDGE_NOTE = "pg-insp-edge-note"  # channels that do not use the tie
 APPLY = "pg-insp-apply"
 DELETE = "pg-insp-delete"
 REVERSE = "pg-insp-reverse"
@@ -115,6 +122,11 @@ STATE = "pg-state"  # learning models: state whose belief plots, metrics and can
 STATE_WRAP = "pg-state-wrap"  # hidden for models with a single observable
 RESULT_TABS = "pg-result-tabs"
 TRAJECTORIES = "pg-trajectories"
+# Interpretations over time (shared-interpretations model)
+INTERPRETATION_TAB = "pg-interpretation-tab"
+INTERPRETATION_STATE = "pg-interpretation-state"
+INTERPRETATION_SIGNAL = "pg-interpretation-signal"
+INTERPRETATIONS = "pg-interpretations"
 DISTRIBUTION = "pg-distribution"
 METRICS = "pg-metrics"
 THEORY = "pg-theory"

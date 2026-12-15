@@ -17,13 +17,27 @@ from ....core.network import WEIGHTING_NOTE
 
 # --- Scenario panel -------------------------------------------------------------------------
 FILE_NOTE = ("A scenario file (.json) stores the whole configuration: model and parameters, the "
-             "network on the canvas (with your edits), agent roles and simulation settings.")
+             "network on the canvas (with your edits), agent roles and simulation settings. Ties "
+             "that no channel uses, because their listener is stubborn in every channel, are not "
+             "saved. The file also lists the network each channel uses (effective_networks).")
 GENERATE_HINT = "The network on the canvas is built from these settings and the seed."
 GENERATE_NOTE = ("The network on the canvas is built from these settings and the seed "
                  "(Simulation). Once you edit it by hand, the bar above the network shows which "
                  "changes are not applied yet.")
 REGULAR_NOTE = "Every agent not assigned below is a regular agent."
 REASSIGN_HINT = "Changing shares or placements reassigns the roles."
+STUBBORN_IN_HELP = ("An agent stubborn in a channel keeps its value there and listens to nobody, "
+                    "but those who listen to it still hear it. That channel's network drops the "
+                    "ties the agent listens through; the ties stay drawn and come back if it stops "
+                    "being stubborn. Stubborn in beliefs is the stubborn role: a fixed belief and "
+                    "no signals. Stubborn in interpretations can go with any role.")
+CHANNEL_NOTES = {
+    "hidden": "Ties a stubborn agent listens through are not shown: this network does not use them.",
+    "unweighted": "Line widths are not to scale here: the inspector shows the weights of this network.",
+    "recoloured": "Colours: only agents stubborn in this network are in the stubborn colour; agents "
+                  "stubborn in beliefs only are shown as regular here.",
+    "none": "Interpretations stay private (A′ = I): this network has no ties.",
+}
 REASSIGN_NOTE = ("Changing shares or placements reassigns the roles. On a hand-edited network, use "
                  "Apply changes above the network: only the roles you changed are placed again, on "
                  "the network as drawn.")
@@ -64,12 +78,13 @@ SELF_WEIGHT_HELP = (f"The self-confidence s is unnormalised. {WEIGHTING_NOTE} Th
                     "self-confidence is the share of the agent's attention kept for its own opinion. "
                     "Editing one updates the other, keeping the agent's trust weights fixed (so their "
                     "normalised weights change too). An agent that gives no positive trust weight to "
-                    "anyone keeps its own opinion: its normalised self-confidence is 1 whatever s. "
-                    "Click Apply to save.")
+                    "anyone keeps its own opinion: its normalised self-confidence is 1 whatever s, "
+                    "and so does a stubborn agent. Click Apply to save.")
 EDGE_WEIGHT_HELP = (f"The trust weight is unnormalised. {WEIGHTING_NOTE} The normalised weight is "
                     "the share of the listener's attention this tie gets. Editing one updates the "
                     "other, keeping the listener's self-confidence and other trust weights fixed "
-                    "(so their normalised weights change too). Click Apply to save.")
+                    "(so their normalised weights change too). If the listener is stubborn, the "
+                    "normalised weight is 0: it listens to nobody. Click Apply to save.")
 REVERSE_HELP = ("Make the tie run the other way, keeping its trust weight. On a two-way tie the two "
                 "directions swap their trust weights.")
 # Own parameter values of the inspected agent or tie, by kind of selection.
@@ -79,7 +94,9 @@ LOCAL_SHARE_NOTE = ("The normalised value is the share of the listener's attenti
                     "in that network: the weight divided by the listener's total weight there, its "
                     "weight on itself included. Editing one updates the other, keeping the "
                     "listener's other weights fixed. It is unknown while some of these weights are "
-                    "drawn at random, which happens only when the simulation runs.")
+                    "drawn at random, which happens only when the simulation runs. "
+                    "For an agent stubborn in that network it is fixed: 1 on itself, 0 on the ties it "
+                    "would listen through.")
 LOCAL_HINT = "Empty: the scenario value is used. Click Apply to save."
 LOCAL_SCENARIO_OPTION = "As in the scenario"
 LOCAL_NOTE = ("A value set here replaces the scenario value for this agent or tie only, and stays when "
@@ -114,5 +131,9 @@ SEEDS_NOTE = [
 AGENT_HELP = ("Type or pick an agent id (as shown on the network) to plot only that agent. With a "
               "range of seeds, the line is its mean over seeds.")
 ALL_AGENTS_LABEL = "All agents (role averages)"
+INTERPRETATION_NOTE = ("ℓᵢ,ₜ(ω|θ): the probability agent i expects for signal ω if θ were the true "
+                       "state. Dashed lines: fᵢ(ω), the probability of ω in the data agent i "
+                       "observes (informed and misinformed agents), which does not depend on θ. "
+                       "Signal ωₖ points at the k-th state; signals beyond the d-th point at none.")
 STATE_HELP = ("Whose belief the plots, metrics and canvas colours show. θ* is the true state. "
               "The Theory tab always compares θ* with the wrong states.")

@@ -15,9 +15,15 @@ import numpy as np
 
 from .network import Network, generate_network
 from .parameters import Parameter
-from .population import PLACEMENT_HELP, PLACEMENTS, Population, assign_roles
+from .population import (
+    PLACEMENT_HELP,
+    PLACEMENTS,
+    Population,
+    assign_roles,
+    assign_traits,
+)
 from .randomness import Streams
-from .roles import REGULAR, ROLES
+from .roles import GROUPS, REGULAR, TRAITS
 
 MAX_STEPS = 5000  # longest run accepted by ``simulate`` (and the "steps" control)
 
@@ -49,23 +55,25 @@ SCENARIO_PARAMETERS: dict[str, Parameter] = {
 }
 
 
-def composition_parameter(role: str) -> Parameter:
-    """Population share of a role, as a sweepable parameter."""
+def composition_parameter(group: str) -> Parameter:
+    """Population share of a role or trait, as a sweepable parameter."""
+    on_top = " Agents of any role can have it." if group in TRAITS else ""
     return Parameter(
-        role, f"Share of {ROLES[role].label.lower()} agents", "float", 0.0,
+        group, f"Share of {GROUPS[group].label.lower()} agents", "float", 0.0,
         minimum=0.0, maximum=1.0, step=0.01,
         hint="Fraction of the population, rounded to whole agents.",
-        help=f"{ROLES[role].description} The share is rounded to the nearest whole agent (halves up).",
+        help=f"{GROUPS[group].description} The share is rounded to the nearest whole agent "
+             f"(halves up).{on_top}",
     )
 
 
-def placement_parameter(role: str) -> Parameter:
-    """Where agents of a role are placed in the network, as a sweepable choice."""
+def placement_parameter(group: str) -> Parameter:
+    """Where agents of a role or trait are placed in the network, as a sweepable choice."""
     return Parameter(
-        role, f"Placement of {ROLES[role].label.lower()} agents", "choice", "random",
+        group, f"Placement of {GROUPS[group].label.lower()} agents", "choice", "random",
         section="agents", choices=tuple(PLACEMENTS.items()),
-        hint="Which agents receive the role: at random, the hubs or the periphery.",
-        help=f"Which agents receive the role: at random, the hubs or the periphery. {PLACEMENT_HELP}",
+        hint="Which agents receive it: at random, the hubs or the periphery.",
+        help=f"Which agents receive it: at random, the hubs or the periphery. {PLACEMENT_HELP}",
     )
 
 
@@ -88,6 +96,8 @@ class Scenario:
     # Local parameter values set by hand: per agent index, and per tie (source, target).
     agent_params: dict[int, dict[str, Any]] = field(default_factory=dict)
     tie_params: dict[tuple[int, int], dict[str, Any]] = field(default_factory=dict)
+    # Explicit network only: agent indices holding each trait.
+    traits: dict[str, list[int]] = field(default_factory=dict)
 
     @property
     def is_explicit(self) -> bool:
@@ -136,11 +146,24 @@ class Scenario:
         }
         values["agent_params"] = {int(k): dict(v) for k, v in (values.get("agent_params") or {}).items()}
         values["tie_params"] = {(int(u), int(v)): dict(p) for u, v, p in values.get("tie_params") or []}
+        values["traits"] = {str(k): [int(i) for i in v] for k, v in (values.get("traits") or {}).items()}
         return cls(**values)
 
 
-def build_population(scenario: Scenario, allowed_roles: tuple[str, ...]) -> Population:
-    """Materialise the network and roles described by ``scenario``."""
+def _trait_masks(traits: dict[str, list[int]], n: int, allowed: tuple[str, ...]) -> dict[str, np.ndarray]:
+    """Mask per allowed trait from agent indices; others are ignored."""
+    masks = {}
+    for trait in allowed:
+        mask = np.zeros(n, dtype=bool)
+        agents = [i for i in traits.get(trait, []) if 0 <= i < n]
+        mask[agents] = True
+        masks[trait] = mask
+    return masks
+
+
+def build_population(scenario: Scenario, allowed_roles: tuple[str, ...],
+                     allowed_traits: tuple[str, ...] = ()) -> Population:
+    """Materialise the network, roles and traits described by ``scenario``."""
     if scenario.is_explicit:
         network = scenario.network
         roles = np.array(scenario.roles or [REGULAR] * network.n_agents, dtype=object)
@@ -149,6 +172,7 @@ def build_population(scenario: Scenario, allowed_roles: tuple[str, ...]) -> Popu
         unsupported = set(roles) - set(allowed_roles)
         if unsupported:
             raise ValueError(f"Roles not supported by this model: {', '.join(sorted(unsupported))}.")
+        traits = _trait_masks(scenario.traits, network.n_agents, allowed_traits)
     else:
         streams = scenario.streams
         network = generate_network(
@@ -156,10 +180,12 @@ def build_population(scenario: Scenario, allowed_roles: tuple[str, ...]) -> Popu
             scenario.weighting, scenario.self_weight,
         )
         roles = assign_roles(network, scenario.composition, scenario.placement, streams, allowed_roles)
+        traits = assign_traits(network, scenario.composition, scenario.placement, streams, allowed_traits)
     n, ties = network.n_agents, {(u, v) for u, v, _ in network.edges}
     return Population(
         network=network, roles=roles,
         initial_opinions={i: v for i, v in scenario.initial_opinions.items() if 0 <= i < n},
         agent_params={i: v for i, v in scenario.agent_params.items() if 0 <= i < n},
         tie_params={pair: v for pair, v in scenario.tie_params.items() if pair in ties},
+        traits=traits,
     )

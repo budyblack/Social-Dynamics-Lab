@@ -6,14 +6,14 @@ network-editor callback is a thin dispatcher.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 import networkx as nx
 import numpy as np
 
 from ..core.network import Network
-from ..core.roles import REGULAR
+from ..core.roles import REGULAR, STUBBORN, TRAITS
 from .theme import EDGE, ROLE_COLORS, TEXT_PRIMARY, TEXT_SECONDARY
 
 Elements = list[dict[str, Any]]
@@ -24,6 +24,7 @@ HELD_ROLE = "held_role"
 # Local parameter values set in the inspector, {key: value}; always present, like HELD_ROLE.
 # Values the current model does not use are kept for when a model that uses them is selected.
 LOCAL = "local"
+# Every node also holds one boolean per trait (key: the trait), kept when a model lacks it.
 CANVAS_SCALE = 260.0
 DENSE_EDGE_COUNT = 1500
 LABEL_NODE_LIMIT = 60
@@ -77,8 +78,11 @@ def to_elements(
     initial_opinions: Mapping[int, float] | None = None,
     agent_params: Mapping[int, dict[str, Any]] | None = None,
     tie_params: Mapping[tuple[int, int], dict[str, Any]] | None = None,
+    traits: Mapping[str, Any] | None = None,
 ) -> Elements:
+    """Elements of ``network``; ``traits`` maps a trait to a boolean mask over agents."""
     initial_opinions, agent_params, tie_params = initial_opinions or {}, agent_params or {}, tie_params or {}
+    traits = traits or {}
     node_elements = [
         {
             "data": {
@@ -86,6 +90,7 @@ def to_elements(
                 "self_weight": network.self_weights[i],
                 "initial": initial_opinions.get(i), HELD_ROLE: None,
                 LOCAL: dict(agent_params.get(i, {})),
+                **{trait: bool(trait in traits and traits[trait][i]) for trait in TRAITS},
             },
             "position": {"x": positions[i][0], "y": positions[i][1]},
         }
@@ -123,6 +128,23 @@ def from_elements(elements: Elements) -> tuple[Network, list[str], dict[int, flo
     return network, roles, initial, list(index)
 
 
+def trait_agents(elements: Elements, allowed: Iterable[str]) -> dict[str, list[int]]:
+    """Agent indices (as in ``from_elements``) holding each allowed trait."""
+    node_list = nodes(elements)
+    return {trait: [i for i, n in enumerate(node_list) if n["data"].get(trait)] for trait in allowed}
+
+
+def holds(data: Mapping[str, Any], group: str) -> bool:
+    """Whether a node has role or trait ``group``."""
+    return bool(data.get(group)) if group in TRAITS else data.get("role", REGULAR) == group
+
+
+def ignored_edges(elements: Elements, stubborn: str) -> list[str]:
+    """Ids of the ties whose listener holds role or trait ``stubborn``."""
+    listeners = {n["data"]["id"] for n in nodes(elements) if holds(n["data"], stubborn)}
+    return [e["data"]["id"] for e in edges(elements) if e["data"]["target"] in listeners]
+
+
 def local_values(elements: Elements) -> tuple[dict[int, dict[str, Any]], dict[tuple[int, int], dict[str, Any]]]:
     """Values set on agents (by index, as in ``from_elements``) and on ties (by index pair)."""
     index = {n["data"]["id"]: i for i, n in enumerate(nodes(elements))}
@@ -155,7 +177,7 @@ def add_node(elements: Elements, role: str, self_weight: float = 1.0) -> Element
     position = {"x": float(rng.uniform(min(xs), max(xs) + 1)), "y": float(rng.uniform(min(ys), max(ys) + 1))}
     node = {"data": {"id": new_id, "label": new_id, "role": role,
                      "self_weight": float(self_weight), "initial": None,
-                     HELD_ROLE: None, LOCAL: {}},
+                     HELD_ROLE: None, LOCAL: {}, **dict.fromkeys(TRAITS, False)},
             "position": position}
     return elements + [node]
 
@@ -305,8 +327,10 @@ def restrict_roles(elements: Elements, allowed: tuple[str, ...]) -> Elements:
     return result
 
 
-def with_network_values(elements: Elements, network: Network, roles: list[str]) -> Elements:
-    """Write weights, self-confidence and roles (indexed as in ``from_elements``) onto the elements."""
+def with_network_values(elements: Elements, network: Network, roles: list[str],
+                        traits: Mapping[str, Any] | None = None) -> Elements:
+    """Write weights, self-confidence, roles and the given trait masks (indexed as in
+    ``from_elements``) onto the elements."""
     index = {n["data"]["id"]: i for i, n in enumerate(nodes(elements))}
     weight = {(u, v): w for u, v, w in network.edges}
     result = []
@@ -315,6 +339,7 @@ def with_network_values(elements: Elements, network: Network, roles: list[str]) 
         if is_node(e):
             i = index[data["id"]]
             data["self_weight"] = network.self_weights[i]
+            data.update({trait: bool(mask[i]) for trait, mask in (traits or {}).items()})
             if roles[i] != data.get("role", REGULAR):
                 data["role"], data[HELD_ROLE] = roles[i], None
         elif data["source"] in index and data["target"] in index:
@@ -339,8 +364,14 @@ def with_positions(elements: Elements, positions: Mapping[int, tuple[float, floa
 
 
 def stylesheet(color_by: str, n_nodes: int, n_edges: int, pending: str | None = None,
-               inspected: str | None = None) -> list[dict]:
-    """Cytoscape styles; ``pending`` and ``inspected`` are element ids to mark."""
+               inspected: str | None = None, hidden: Iterable[str] = (),
+               stubborn: str = STUBBORN, weighted: bool = True) -> list[dict]:
+    """Cytoscape styles; ``pending`` and ``inspected`` are element ids to mark.
+
+    ``hidden``: ids of the ties the shown channel does not use. ``stubborn``: role or trait of
+    the agents stubborn in the shown channel, the only ones in the stubborn colour (agents of the
+    stubborn role look regular otherwise). ``weighted``: edge width follows the trust weight.
+    """
     dense = n_edges > DENSE_EDGE_COUNT
     size = 22 if n_nodes <= 60 else 14 if n_nodes <= 150 else 10
     node_style = {
@@ -360,14 +391,23 @@ def stylesheet(color_by: str, n_nodes: int, n_edges: int, pending: str | None = 
             "target-arrow-color": EDGE, "arrow-scale": 0.7,
         }},
     ]
-    for role, color in ROLE_COLORS.items():
-        selector = f'node[role = "{role}"]'
+    colors = list(ROLE_COLORS.items())
+    if stubborn != STUBBORN:  # later rules win: stubborn role as regular, then the channel's own
+        colors += [(STUBBORN, ROLE_COLORS[REGULAR]), (stubborn, ROLE_COLORS[STUBBORN])]
+    for group, color in colors:
+        selector = f"node[?{group}]" if group in TRAITS else f'node[role = "{group}"]'
         if color_by == "role":
             styles.append({"selector": selector, "style": {"background-color": color}})
         else:
             styles.append({"selector": selector, "style": {
                 "background-color": "data(color)", "border-color": color, "border-width": 3,
             }})
+    if not weighted:
+        styles.append({"selector": "edge", "style": {"width": 1.2}})
+    hidden = list(hidden)
+    if hidden:
+        styles.append({"selector": ", ".join(f'edge[id = "{i}"]' for i in hidden),
+                       "style": {"display": "none"}})
     if inspected:
         styles += [
             {"selector": f'node[id = "{inspected}"]', "style": {

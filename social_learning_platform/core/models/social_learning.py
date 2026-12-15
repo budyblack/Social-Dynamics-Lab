@@ -14,6 +14,7 @@ from typing import Any, ClassVar
 
 import numpy as np
 
+from ..channels import BELIEFS
 from ..distributions import LAYOUTS, Component, Domain, Layout, Mode
 from ..parameters import CUSTOM, LocalParameter, Parameter
 from ..randomness import ACCURACY as ACCURACY_STREAM
@@ -370,6 +371,7 @@ class SocialLearningModel(OpinionModel):
 
     family: ClassVar[Family] = FAMILY
     roles = (REGULAR, INFORMED, STUBBORN, MISINFORMED)
+    channels = (BELIEFS,)
     observable_label = "Belief in the true state μ(θ*)"
     observable_kind = "belief"
     parameters: ClassVar[tuple[Parameter, ...]] = (
@@ -490,7 +492,15 @@ class SocialLearningModel(OpinionModel):
         return np.exp(states[..., index])
 
     def observables(self, states: np.ndarray) -> np.ndarray:
-        return np.exp(states)
+        return np.exp(self.log_beliefs(states))
+
+    def log_beliefs(self, states: np.ndarray) -> np.ndarray:
+        """Log-beliefs held in ``states``, shape ``(..., n_agents, n_states)``."""
+        return states
+
+    def export_series(self, states: np.ndarray) -> dict[str, np.ndarray]:
+        beliefs = np.exp(self.log_beliefs(states))
+        return {f"belief_state_{k}": beliefs[..., k] for k in range(beliefs.shape[-1])}
 
 
 @MODELS.register

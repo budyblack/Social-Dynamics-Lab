@@ -1,6 +1,6 @@
 """Compare the panel settings with a hand-edited canvas and apply the applicable ones.
 
-Applicable settings (trust, self-confidence, roles) change values on the drawn network.
+Applicable settings (trust, self-confidence, roles, traits) change values on the drawn network.
 Structural settings (topology, its parameters, number of agents) need a regenerate.
 The seed is not compared: on an edited canvas it only affects the run.
 """
@@ -13,8 +13,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from ....core.network import trust_weights
-from ....core.population import reassign_role
-from ....core.roles import ASSIGNMENT_ORDER, ROLES
+from ....core.population import place_trait, reassign_role
+from ....core.roles import ASSIGNMENT_ORDER, GROUP_ORDER, GROUPS, TRAITS
 from ....core.scenario import Scenario
 from ... import cyto
 
@@ -29,7 +29,7 @@ STATUS_COLORS = {BUILT: None, DRAWN: None, EDITED: "secondary", PENDING: "warnin
 
 @dataclass(frozen=True)
 class Change:
-    """An applicable setting: ``weighting``, ``self_weight`` or one ``role``."""
+    """An applicable setting: ``weighting``, ``self_weight`` or one ``role`` (or trait)."""
 
     setting: str
     role: str | None = None
@@ -40,21 +40,24 @@ class Change:
             return "trust between agents"
         if self.setting == SELF_WEIGHT:
             return "self-confidence"
-        return f"{ROLES[self.role].label.lower()} agents"
+        return f"{GROUPS[self.role].label.lower()} agents"
 
 
 def pending_changes(current: Mapping[str, Any], canvas: Mapping[str, Any] | None,
-                    allowed_roles: Iterable[str]) -> tuple[list[Change], list[str]]:
-    """Applicable changes and structural setting keys that differ from the canvas signature."""
+                    allowed_groups: Iterable[str]) -> tuple[list[Change], list[str]]:
+    """Applicable changes and structural setting keys that differ from the canvas signature.
+
+    ``allowed_groups``: the roles and traits of the model.
+    """
     if not canvas:
         return [], []
     structural = [key for key in STRUCTURAL if current[key] != canvas.get(key)]
     if "topology" in structural and "topology_params" in structural:
         structural.remove("topology_params")
     applicable = [Change(key) for key in (WEIGHTING, SELF_WEIGHT) if current[key] != canvas.get(key)]
-    allowed = set(allowed_roles)
+    allowed = set(allowed_groups)
     old = {part: canvas.get(part) or {} for part in ROLE_PARTS}
-    for role in ASSIGNMENT_ORDER:
+    for role in GROUP_ORDER:
         share = current["composition"].get(role)
         moved = current["placement"].get(role) != old["placement"].get(role)
         # A new placement with share 0 places nobody.
@@ -79,7 +82,10 @@ def apply_changes(elements: cyto.Elements, scenario: Scenario, changes: Iterable
         if Change(ROLE, role) in changes:
             roles = list(reassign_role(network, roles, role, scenario.composition.get(role, 0.0),
                                        scenario.placement.get(role) or "random", streams))
-    return cyto.with_network_values(elements, network, roles)
+    traits = {trait: place_trait(network, trait, scenario.composition.get(trait, 0.0),
+                                 scenario.placement.get(trait) or "random", streams)
+              for trait in TRAITS if Change(ROLE, trait) in changes}
+    return cyto.with_network_values(elements, network, roles, traits)
 
 
 def applied_signature(canvas: Mapping[str, Any], current: Mapping[str, Any],

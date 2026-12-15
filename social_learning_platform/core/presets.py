@@ -56,9 +56,11 @@ def _two_communities(params: dict, large: tuple[float, ...], small: tuple[float,
          "interpretation_network": "equal", "interpretation_self_weight": 1.0, **params},
         **_COMMUNITIES,
     )
-    population = build_population(settings, MODELS.get(settings.model).roles)
+    model = MODELS.get(settings.model)
+    population = build_population(settings, model.roles, model.traits())
     own = {i: dict(_LEADS_INTERPRETATIONS) for i in range(first, n)}
-    return settings.replace(network=population.network, roles=list(population.roles), agent_params=own)
+    return settings.replace(network=population.network, roles=list(population.roles),
+                            traits=population.trait_agents(), agent_params=own)
 
 
 for _preset in (

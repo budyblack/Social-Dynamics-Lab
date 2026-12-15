@@ -15,7 +15,7 @@ from ....core.models import MODELS
 from ....core.network import TOPOLOGIES, WEIGHTING_HINT, WEIGHTING_NOTE, WEIGHTINGS
 from ....core.population import PLACEMENT_HELP, PLACEMENTS
 from ....core.presets import PRESETS
-from ....core.roles import REGULAR, ROLES
+from ....core.roles import REGULAR, ROLES, TRAITS
 from ....core.scenario import SCENARIO_PARAMETERS, Scenario, composition_parameter
 from ...components.common import icon, panel, role_options, role_swatch
 from ...components.controls import help_line, info_button, info_id, label_row, parameter_control, symbol
@@ -35,6 +35,7 @@ from .texts import (
     GENERATE_NOTE,
     INITIAL_LABELS,
     INSPECTOR_EMPTY,
+    INTERPRETATION_NOTE,
     LAYOUT_HELP,
     MODES,
     REASSIGN_HINT,
@@ -48,6 +49,7 @@ from .texts import (
     SEEDS_NOTE,
     STATE_HELP,
     SELF_WEIGHT_HELP,
+    STUBBORN_IN_HELP,
     WEIGHT_EDIT_HINT,
 )
 
@@ -62,9 +64,10 @@ def _section(title: str, children: list, item_id: str) -> dbc.AccordionItem:
 
 
 def _role_row(role: str) -> html.Div:
+    """Share and placement of a role or trait; its label is set per model."""
     return html.Div(
         [
-            html.Div([role_swatch(role)], className="mb-1"),
+            html.Div([role_swatch(role)], id=ids.ROLE_LABEL[role], className="mb-1"),
             dbc.Row([
                 dbc.Col(parameter_control(composition_parameter(role), 0.0, ids.SHARE[role]), xs=7),
                 dbc.Col([label_row("Placed on", info_button(info_id(ids.PLACE[role]), "placement",
@@ -128,7 +131,7 @@ def scenario_panel(defaults: Scenario) -> dbc.Card:
                 ], "network"),
                 _section("3 · Agents", [
                     html.P(REGULAR_NOTE, className="param-help"),
-                    *[_role_row(role) for role in ROLES if role != REGULAR],
+                    *[_role_row(group) for group in (*ROLES, *TRAITS) if group != REGULAR],
                     dbc.Alert(id=ids.COMPOSITION_WARNING, color="warning", is_open=False,
                               className="small py-2"),
                     help_line(REASSIGN_HINT, info_button(ids.REASSIGN_INFO, "role assignment",
@@ -158,6 +161,11 @@ def _inspector() -> html.Div:
         html.Div(id=ids.NODE_TITLE, className="fw-semibold mb-2"),
         dbc.Label("Role", className="param-label"),
         dbc.Select(id=ids.NODE_ROLE, options=role_options(ROLES), size="sm"),
+        html.Div([
+            label_row("Stubborn in", info_button(info_id(ids.NODE_STUBBORN), "stubbornness",
+                                                 STUBBORN_IN_HELP)),
+            dbc.Checklist(id=ids.NODE_STUBBORN, value=[], inline=True, options=[], className="small"),
+        ], id=ids.NODE_STUBBORN_WRAP, hidden=True, className="mt-2"),
         html.Div(id=ids.NODE_BELIEF_TITLE, className="local-title belief-title"),
         dbc.Row([
             dbc.Col([dbc.Label([self_param.label, " ", symbol(self_param.symbol), " (≥ 0)"],
@@ -179,6 +187,7 @@ def _inspector() -> html.Div:
     ], id=ids.NODE_PANEL, hidden=True)
     edge_panel = html.Div([
         html.Div(id=ids.EDGE_TITLE, className="fw-semibold mb-2"),
+        html.Div(id=ids.EDGE_NOTE, className="param-help"),
         html.Div(id=ids.EDGE_BELIEF_TITLE, className="local-title belief-title network-title"),
         dbc.Row([
             dbc.Col([dbc.Label("Trust weight (≥ 0)", className="param-label"),
@@ -244,6 +253,10 @@ def network_panel() -> dbc.Card:
                  id=ids.PAINT_WRAP, hidden=True, className="paint-select"),
         dbc.Switch(id=ids.TWO_WAY, value=True, label="Two-way ties", className="mb-0"),
     ], className="toolbar")
+    channel = html.Div([
+        html.Span("Network shown: ", className="param-label me-2"),
+        dbc.RadioItems(id=ids.CHANNEL, value=None, inline=True, options=[], className="small d-inline-block"),
+    ], id=ids.CHANNEL_WRAP, hidden=True)
     view = html.Div([
         dbc.RadioItems(id=ids.COLOR_BY, value="role", inline=True,
                        options=[{"label": "Colour by role", "value": "role"},
@@ -274,6 +287,7 @@ def network_panel() -> dbc.Card:
                 boxSelectionEnabled=False, autoRefreshLayout=False, className="graph-canvas",
             autounselectify=True,  # the stylesheet marks the inspected element
             ),
+            channel,
             view,
             html.Div(id=ids.LEGEND, className="legend-row"),
             html.Div(id=ids.NETWORK_INFO, className="param-help"),
@@ -341,6 +355,18 @@ def results_panel() -> dbc.Card:
             dcc.Graph(id=ids.TRAJECTORIES, figure=empty_figure("Running…"), config={"displaylogo": False},
                       className="result-graph"),
         ], label="Opinions over time", tab_id="trajectories"),
+        dbc.Tab([
+            html.P(INTERPRETATION_NOTE, className="param-help mt-2"),
+            dbc.Row([
+                dbc.Col([dbc.Label("Hypothesis θ", className="param-label"),
+                         dbc.Select(id=ids.INTERPRETATION_STATE, value=0, options=[], size="sm")], xs=6),
+                dbc.Col([dbc.Label("Signal ω", className="param-label"),
+                         dbc.Select(id=ids.INTERPRETATION_SIGNAL, value=0, options=[], size="sm")], xs=6),
+            ], className="g-2"),
+            dcc.Graph(id=ids.INTERPRETATIONS, figure=empty_figure("Running…"), config={"displaylogo": False},
+                      className="result-graph"),
+        ], label="Interpretations over time", tab_id="interpretations", id=ids.INTERPRETATION_TAB,
+            tab_style={"display": "none"}),
         dbc.Tab([
             html.P(DISTRIBUTION_NOTE, className="param-help mt-2"),
             dcc.Graph(id=ids.DISTRIBUTION, config={"displaylogo": False}, className="result-graph"),

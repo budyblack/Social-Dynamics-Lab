@@ -16,7 +16,7 @@ from .network import TOPOLOGIES, WEIGHTINGS
 from .parameters import check_values, required_number, resolve
 from .population import PLACEMENTS, Population
 from .registry import Registry
-from .roles import ASSIGNMENT_ORDER, ROLES
+from .roles import GROUP_ORDER, ROLES, TRAITS
 from .scenario import SCENARIO_PARAMETERS, Scenario, build_population, composition_parameter
 
 
@@ -48,12 +48,13 @@ def validate_scenario(scenario: Scenario) -> Scenario:
         raise ValueError("composition and placement must be JSON objects.")
     composition = {}
     for role, share in scenario.composition.items():
-        if role not in ASSIGNMENT_ORDER:
+        if role not in GROUP_ORDER:
             raise ValueError(f"Unknown role '{role}' in the composition.")
         composition[role] = required_number(share, composition_parameter(role))
     for role, place in scenario.placement.items():
-        if role not in ASSIGNMENT_ORDER or place not in PLACEMENTS:
+        if role not in GROUP_ORDER or place not in PLACEMENTS:
             raise ValueError(f"Unknown placement '{place}' for role '{role}'.")
+    _check_traits(scenario)
     scenario = scenario.replace(
         composition=composition,
         self_weight=float(required_number(scenario.self_weight, SCENARIO_PARAMETERS["self_weight"])),
@@ -83,9 +84,21 @@ def validate_scenario(scenario: Scenario) -> Scenario:
         except ValueError as error:
             label = next(p.label for p in model.parameters if p.key == key)
             raise ValueError(f"{label}: {error}") from None
-    population = build_population(scenario, model.roles)  # roles, composition and topology parameters
+    population = build_population(scenario, model.roles, model.traits())  # roles, composition, topology
     _check_local_values(scenario, population, model, context)
     return scenario
+
+
+def _check_traits(scenario: Scenario) -> None:
+    """Traits of an explicit network: known keys, lists of existing agents."""
+    if not isinstance(scenario.traits, Mapping):
+        raise ValueError("traits must be a JSON object.")
+    for trait, agents in scenario.traits.items():
+        if trait not in TRAITS:
+            raise ValueError(f"Unknown trait '{trait}'. Available: {', '.join(TRAITS)}.")
+        n = scenario.network.n_agents if scenario.network else 0
+        if any(not 0 <= agent < n for agent in agents):
+            raise ValueError(f"{TRAITS[trait].label}: every agent must be in the network.")
 
 
 def _check_local(model: type[OpinionModel], values: Any, role: str | None,

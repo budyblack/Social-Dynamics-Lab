@@ -10,7 +10,7 @@ import dash_bootstrap_components as dbc
 from dash import dcc, html
 
 from ...core.models.base import Family
-from ...core.roles import ROLES
+from ...core.roles import GROUPS, ROLES, STUBBORN, TRAITS
 from ..theme import ROLE_COLORS
 
 GREEK = {
@@ -59,17 +59,16 @@ def information_badge(family: Family) -> dbc.Badge:
     )
 
 
-def role_swatch(role: str) -> html.Span:
-    return html.Span(
-        [html.Span(className="swatch", style={"background": ROLE_COLORS[role]}), ROLES[role].label],
-        className="role-chip",
-        title=ROLES[role].description,
-    )
+def role_swatch(role: str, label: str | None = None) -> html.Span:
+    """Colour chip of a role or trait; a trait (stubbornness in a channel) has the stubborn colour."""
+    color = ROLE_COLORS[STUBBORN if role in TRAITS else role]
+    return html.Span([html.Span(className="swatch", style={"background": color}), label or GROUPS[role].label],
+                     className="role-chip", title=GROUPS[role].description)
 
 
-def role_options(roles: Iterable[str]) -> list[dict[str, str]]:
-    """Select options (label + key) for a list of role keys."""
-    return [{"label": ROLES[r].label, "value": r} for r in roles]
+def role_options(roles: Iterable[str], label: Any = None) -> list[dict[str, str]]:
+    """Select options for role keys; ``label(role)``, if given, names them."""
+    return [{"label": label(r) if label else ROLES[r].label, "value": r} for r in roles]
 
 
 _URL = re.compile(r"https?://[^\s;,]+[^\s;,.]")
@@ -83,8 +82,9 @@ def reference_markdown(reference: str, prefix: str = "Reference: ") -> dcc.Markd
     return dcc.Markdown(prefix + linked, link_target="_blank", className="param-help")
 
 
-def role_legend(roles: list[str]) -> html.Div:
-    return html.Div([role_swatch(r) for r in roles], className="legend-row")
+def role_legend(roles: list[str], label: Any = None) -> html.Div:
+    """Chips of roles or traits; ``label(group)``, if given, names them."""
+    return html.Div([role_swatch(r, label(r) if label else None) for r in roles], className="legend-row")
 
 
 def stat_tile(label: str, value: str, description: str) -> html.Div:

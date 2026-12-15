@@ -191,10 +191,10 @@ def sweepable_parameters(scenario: Scenario) -> dict[str, Parameter]:
         options["scenario.n_agents"] = SCENARIO_PARAMETERS["n_agents"]
         options["scenario.weighting"] = WEIGHTING_PARAMETER
         options["scenario.self_weight"] = SCENARIO_PARAMETERS["self_weight"]
-        for role in model.roles:
-            if role != REGULAR:
-                options[f"composition.{role}"] = composition_parameter(role)
-                options[f"placement.{role}"] = placement_parameter(role)
+        for group in (*model.roles, *model.traits()):
+            if group != REGULAR:
+                options[f"composition.{group}"] = composition_parameter(group)
+                options[f"placement.{group}"] = placement_parameter(group)
     options["scenario.steps"] = SCENARIO_PARAMETERS["steps"]
     order = list(SECTIONS)
     return dict(sorted(options.items(), key=lambda item: order.index(sweep_section(*item))))

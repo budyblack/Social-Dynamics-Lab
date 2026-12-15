@@ -14,12 +14,14 @@ from typing import Any, ClassVar, Literal
 
 import numpy as np
 
+from ..channels import OPINIONS, Channel
 from ..distributions import DistributionPlan, custom_plans
+from ..network import Network
 from ..parameters import LocalParameter, Parameter, resolve
 from ..population import Population
 from ..randomness import DYNAMICS, Streams
 from ..registry import Registry
-from ..roles import REGULAR, STUBBORN
+from ..roles import GROUPS, REGULAR, STUBBORN
 
 ObservableKind = Literal["opinion", "belief"]
 
@@ -49,6 +51,8 @@ class OpinionModel(ABC):
     insights: ClassVar[tuple[str, ...]] = ()
     references: ClassVar[tuple[str, ...]] = ()
     roles: ClassVar[tuple[str, ...]] = (REGULAR, STUBBORN)
+    # What agents exchange; the first channel's stubborn agents have the stubborn role.
+    channels: ClassVar[tuple[Channel, ...]] = (OPINIONS,)
     parameters: ClassVar[tuple[Parameter, ...]] = ()
     # Values single agents or ties can hold instead of the scenario's (set in the inspector).
     local_parameters: ClassVar[tuple[LocalParameter, ...]] = ()
@@ -60,6 +64,23 @@ class OpinionModel(ABC):
         # Agent groups of every "distribution" parameter in use (its owner choice is Custom).
         self.plans: dict[str, DistributionPlan] = custom_plans(self.parameters, self.params)
         self.validate()
+
+    @classmethod
+    def traits(cls) -> tuple[str, ...]:
+        """Traits of the agents stubborn in the extra channels."""
+        return tuple(channel.stubborn for channel in cls.channels[1:])
+
+    @classmethod
+    def group_label(cls, group: str) -> str:
+        """Label of a role or trait; with several channels the stubborn role names its channel."""
+        if group == STUBBORN and len(cls.channels) > 1:
+            return f"Stubborn in {cls.channels[0].label.lower()}"
+        return GROUPS[group].label
+
+    @classmethod
+    def uses_ties(cls, channel: Channel, params: Mapping[str, Any]) -> bool:
+        """Whether ``channel`` is exchanged over the drawn ties, given the model parameters."""
+        return True
 
     @classmethod
     def local_parameters_for(cls, role: str | None) -> tuple[LocalParameter, ...]:
@@ -86,7 +107,7 @@ class OpinionModel(ABC):
         self.population = population
         self.streams = streams
         self.rng = streams.get(DYNAMICS)
-        self.weights = population.influence_matrix()
+        self.weights = self.channel_network(self.channels[0]).influence_matrix()
         self.stubborn = population.mask(STUBBORN)
         # Values of the local parameters this run uses, own or not (shown by the inspector).
         self.values_used: dict[str, np.ndarray] = {}
@@ -96,6 +117,18 @@ class OpinionModel(ABC):
 
     def prepare(self) -> None:
         """Hook for per-run precomputation (called before ``initial_state``)."""
+
+    def channel_network(self, channel: Channel) -> Network:
+        """Network ``channel`` uses: the drawn ties its stubborn agents do not listen through."""
+        return self.population.channel_network(channel)
+
+    def effective_networks(self) -> dict[str, Network]:
+        """Unnormalised network each channel uses in this run, keyed by channel."""
+        return {channel.key: self.channel_network(channel) for channel in self.channels}
+
+    def export_series(self, states: np.ndarray) -> dict[str, np.ndarray]:
+        """Named per-agent series of ``states`` for the trajectory file, shape ``(frames, n)`` each."""
+        return {}
 
     def agent_values(self, key: str, default: Any = None) -> np.ndarray:
         """Value of local parameter ``key`` per agent: ``default`` (the scenario value if

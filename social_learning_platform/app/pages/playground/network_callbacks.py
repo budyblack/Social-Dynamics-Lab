@@ -26,7 +26,6 @@ from .inspector import (
     initial_opinion,
     inspector_view,
     model_context,
-    node_title,
     non_negative,
     read_local,
 )
@@ -56,9 +55,14 @@ class Request:
     triggered: frozenset[str]
     kw: Mapping[str, Any]
     elements: cyto.Elements
-    allowed: tuple[str, ...]
+    allowed: tuple[str, ...]  # roles of the model
+    traits: tuple[str, ...]
     selection: Mapping[str, Any]
     source: Mapping[str, Any]
+
+    @property
+    def groups(self) -> tuple[str, ...]:
+        return (*self.allowed, *self.traits)
 
 
 @dataclass
@@ -70,7 +74,6 @@ class Edit:
     layout: Any = no_update
     source: Any = no_update
     status: dict[str, Any] = field(default_factory=dict)
-    title: Any = no_update
     replaced: bool = False  # a new network
     refresh_inspector: bool = False  # show the selection's values in the new network
     hand_edit: bool = True  # a change marks the canvas as edited by hand
@@ -83,22 +86,30 @@ NEW_NETWORK = dict(replaced=True, refresh_inspector=True, hand_edit=False, clear
 
 
 def _elements_for(scenario: Scenario, layout: str, positions: dict | None = None) -> cyto.Elements:
-    population = build_population(scenario, MODELS.get(scenario.model).roles)
+    spec = MODELS.get(scenario.model)
+    population = build_population(scenario, spec.roles, spec.traits())
     saved = parse_positions(positions, population.n_agents)
     if saved:
         coordinates = {int(k): (x, y) for k, (x, y) in saved.items()}
     else:
         coordinates = cyto.compute_positions(population.network, layout)
     return cyto.to_elements(population.network, list(population.roles), coordinates,
-                            population.initial_opinions, population.agent_params, population.tie_params)
+                            population.initial_opinions, population.agent_params, population.tie_params,
+                            population.traits)
 
 
 def _fit_layout() -> dict:
     return {"name": "preset", "fit": True, "padding": 20, "nonce": uuid.uuid4().hex}
 
 
-def network_info(elements: cyto.Elements) -> str:
-    text = f"{len(cyto.nodes(elements))} agents · {len(cyto.edges(elements))} directed ties"
+def network_info(elements: cyto.Elements, model: str | None = None) -> str:
+    """Agents and ties; per channel, the ties it uses when stubborn agents ignore some."""
+    total = len(cyto.edges(elements))
+    text = f"{len(cyto.nodes(elements))} agents · {total} directed ties"
+    channels = MODELS.get(model).channels if model else ()
+    used = [(c.label.lower(), total - len(cyto.ignored_edges(elements, c.stubborn))) for c in channels]
+    if any(count < total for _, count in used):
+        text += " (used: " + ", ".join(f"{count} in {label}" for label, count in used) + ")"
     held = cyto.held_roles(elements)
     if held:
         text += (f" · {held} agent{'s' if held > 1 else ''} shown as regular: this model lacks "
@@ -137,7 +148,7 @@ def _settings_status(req: Request) -> dict[str, Any] | None:
     current = network_signature(generator_scenario(req.kw))
     if req.source.get("edited"):
         applicable, structural = canvas_sync.pending_changes(current, req.source.get("signature"),
-                                                             req.allowed)
+                                                             req.groups)
         return network_status(True, applicable, structural, bool(req.source.get("drawn")))
     if current == req.source.get("signature"):
         return network_status(False)
@@ -212,7 +223,7 @@ def _restore(req: Request, scenario: Scenario, edited: bool) -> Edit:
         req.allowed)
     signature = network_signature(scenario)
     applicable, _ = canvas_sync.pending_changes(network_signature(generator_scenario(req.kw)), signature,
-                                                req.allowed)
+                                                req.groups)
     drawn = _drawn(loaded, scenario, edited)
     return Edit(elements, None, layout=_fit_layout(), source=_source(req, signature, edited, drawn),
                 status=network_status(edited, applicable, drawn=drawn), **NEW_NETWORK)
@@ -221,7 +232,7 @@ def _restore(req: Request, scenario: Scenario, edited: bool) -> Edit:
 def _apply_settings(req: Request) -> Edit:
     scenario = generator_scenario(req.kw)
     current, canvas = network_signature(scenario), req.source.get("signature")
-    applicable, structural = canvas_sync.pending_changes(current, canvas, req.allowed)
+    applicable, structural = canvas_sync.pending_changes(current, canvas, req.groups)
     if not applicable:
         raise PreventUpdate
     return Edit(canvas_sync.apply_changes(req.elements, scenario, applicable), None,
@@ -294,18 +305,22 @@ def _inspector_command(req: Request) -> Edit:
     edit = dict(pending=kw["pending"], clear_inspector_message=True)
     if req.trigger == ids.APPLY and kind == "node":
         role = kw["node_role"] if kw["node_role"] in req.allowed else REGULAR
+        stubborn = kw.get("node_stubborn") or []
         elements = cyto.update_data(
             elements, element_id,
             role=role,
             self_weight=non_negative(kw["node_self"], "Self-confidence s"),
             initial=initial_opinion(kw["node_initial"]),
             **{cyto.HELD_ROLE: None, cyto.LOCAL: _local_values(req, element_id, role)},
+            **{trait: trait in stubborn for trait in req.traits},
         )
-        return Edit(elements, title=node_title(find_element(elements, element_id)["data"]), **edit)
+        # refreshed: the normalised weights depend on the role and traits just applied
+        return Edit(elements, refresh_inspector=True, **edit)
     if req.trigger == ids.APPLY and kind == "edge":
         weight = non_negative(kw["edge_weight"], "Trust weight")
         return Edit(cyto.update_data(elements, element_id, weight=weight,
-                                     **{cyto.LOCAL: _local_values(req, element_id, None)}), **edit)
+                                     **{cyto.LOCAL: _local_values(req, element_id, None)}),
+                    refresh_inspector=True, **edit)
     if req.trigger == ids.DELETE:
         return Edit(cyto.remove(elements, element_id), **edit)
     if req.trigger == ids.REVERSE and kind == "edge":
@@ -333,7 +348,8 @@ def _request(kw: Mapping[str, Any]) -> Request:
     triggered = frozenset(t["prop_id"] for t in ctx.triggered)
     # Loading also changes the model in the same cycle: loading wins.
     trigger = ids.LOADED if f"{ids.LOADED}.data" in triggered else ctx.triggered_id
-    return Request(trigger, triggered, kw, kw["elements"] or [], MODELS.get(kw["model"]).roles,
+    spec = MODELS.get(kw["model"])
+    return Request(trigger, triggered, kw, kw["elements"] or [], spec.roles, spec.traits(),
                    kw["selection"] or {}, kw["source"] or {})
 
 
@@ -344,7 +360,7 @@ def _first_edit_status(req: Request) -> dict[str, Any]:
     except (ValueError, TypeError):
         return network_status(True)
     return network_status(True, *canvas_sync.pending_changes(current, req.source.get("signature"),
-                                                             req.allowed))
+                                                             req.groups))
 
 
 def _error_output(req: Request, settings_change: bool) -> str:
@@ -363,14 +379,15 @@ def _outputs(edit: Edit, req: Request) -> dict[str, Any]:
             status = network_status(True)  # nothing is pending before the first edit
         elif req.source.get("drawn"):
             status = _first_edit_status(req)
-    inspector = (inspector_view(edit.elements, req.selection) if edit.refresh_inspector
-                 else {**dict.fromkeys(INSPECTOR_FIELDS, no_update), "node_title": edit.title})
+    inspector = (inspector_view(edit.elements, req.selection, req.kw.get("result"), req.kw["model"])
+                 if edit.refresh_inspector
+                 else dict.fromkeys(INSPECTOR_FIELDS, no_update))
     return dict(
         elements=edit.elements if changed else no_update,
         layout=edit.layout,
         pending=edit.pending,
         version=(req.kw["version"] or 0) + 1 if rerun else no_update,
-        info=network_info(edit.elements),
+        info=network_info(edit.elements, req.kw["model"]),
         error=None if rerun or edit.clear_error else no_update,
         inspector_message=None if edit.clear_inspector_message else no_update,
         source=source,
@@ -419,6 +436,8 @@ def _outputs(edit: Edit, req: Request) -> dict[str, Any]:
         two_way=State(ids.TWO_WAY, "value"),
         layout_name=State(ids.LAYOUT, "value"),
         node_role=State(ids.NODE_ROLE, "value"),
+        node_stubborn=State(ids.NODE_STUBBORN, "value"),
+        result=State(ids.RESULT, "data"),
         node_self=State(ids.NODE_SELF, "value"),
         node_initial=State(ids.NODE_INITIAL, "value"),
         node_local_ids=State({"type": ids.NODE_LOCAL_PARAM, "key": ALL}, "id"),

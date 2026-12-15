@@ -18,7 +18,7 @@ from ....core.models.shared_interpretations import (
     scenario_interpretation_weight,
 )
 from ....core.parameters import LocalParameter, resolve
-from ....core.roles import REGULAR, ROLES
+from ....core.roles import GROUPS, REGULAR, STUBBORN, STUBBORN_INTERPRETATIONS, TRAITS
 from ... import cyto
 from ...components.common import compact_alert
 from ...components.controls import collect, help_line, info_button, info_id, symbol
@@ -45,13 +45,16 @@ INSPECTOR_FIELDS = {
     "actions_hidden": (ids.ACTIONS, "hidden"),
     "node_title": (ids.NODE_TITLE, "children"),
     "node_role": (ids.NODE_ROLE, "value"),
+    "node_stubborn": (ids.NODE_STUBBORN, "value"),
     "node_self": (ids.NODE_SELF, "value"),
     "node_self_share": (ids.NODE_SELF_SHARE, "value"),
+    "node_self_fixed": (ids.NODE_SELF_SHARE, "disabled"),
     "node_initial": (ids.NODE_INITIAL, "value"),
     "node_info": (ids.NODE_INFO, "children"),
     "edge_title": (ids.EDGE_TITLE, "children"),
     "edge_weight": (ids.EDGE_WEIGHT, "value"),
     "edge_share": (ids.EDGE_SHARE, "value"),
+    "edge_fixed": (ids.EDGE_SHARE, "disabled"),
 }
 # Inputs that close the inspector.
 CLEARS_SELECTION = {f"{ids.DELETE}.n_clicks", f"{ids.MODE}.value"}
@@ -61,8 +64,15 @@ def find_element(elements: cyto.Elements, element_id: str | None) -> dict | None
     return next((e for e in elements if e["data"]["id"] == element_id), None)
 
 
-def node_title(data: dict) -> str:
-    return f"Agent {data['id']} · {ROLES[data.get('role', REGULAR)].label}"
+def node_title(data: dict, model: str | None = None) -> str:
+    role = data.get("role", REGULAR)
+    label = MODELS.get(model).group_label(role) if model else GROUPS[role].label
+    return f"Agent {data['id']} · {label}"
+
+
+def stubborn_groups(data: Mapping[str, Any]) -> list[str]:
+    """Stubborn role and traits the node holds: the values of the "Stubborn in" checklist."""
+    return [group for group in (STUBBORN, *TRAITS) if cyto.holds(data, group)]
 
 
 def edge_title(source: str, target: str) -> str:
@@ -89,12 +99,23 @@ def initial_opinion(value: Any) -> float | None:
     return number
 
 
+def _stubborn(elements: cyto.Elements, node_id: str, group: str) -> bool:
+    """Whether the node ``node_id`` holds role or trait ``group``: its row of that network is eᵢ."""
+    return cyto.holds((find_element(elements, node_id) or {"data": {}})["data"], group)
+
+
 def _share_of(elements: cyto.Elements, source: str, target: str, weight: float) -> float:
+    """Normalised trust weight in A; 0 if the listener is stubborn (in beliefs)."""
+    if _stubborn(elements, target, STUBBORN):
+        return 0.0
     return round(cyto.normalised_weight(float(weight), cyto.other_trust(elements, source, target)),
                  SHARE_DIGITS)
 
 
 def _self_share_of(elements: cyto.Elements, node_id: str, self_weight: float) -> float:
+    """Normalised self-confidence in A; 1 if the agent is stubborn (in beliefs)."""
+    if _stubborn(elements, node_id, STUBBORN):
+        return 1.0
     return round(cyto.normalised_self_weight(float(self_weight), cyto.incoming_trust(elements, node_id)),
                  SHARE_DIGITS)
 
@@ -129,11 +150,12 @@ def _opened(kind: str, element_id: str) -> dict[str, Any]:
 def _edge_view(elements: cyto.Elements, source: str, target: str, weight: float) -> dict[str, Any]:
     return {**_opened("edge", f"{source}>{target}"), "node_hidden": True, "edge_hidden": False,
             "edge_title": edge_title(source, target), "edge_weight": weight,
-            "edge_share": _share_of(elements, source, target, weight)}
+            "edge_share": _share_of(elements, source, target, weight),
+            "edge_fixed": _stubborn(elements, target, STUBBORN)}
 
 
 def inspector_view(elements: cyto.Elements, selection: Mapping[str, Any] | None,
-                   result: str | None = None) -> dict[str, Any]:
+                   result: str | None = None, model: str | None = None) -> dict[str, Any]:
     """Inspector outputs for ``selection`` in ``elements``; closed if it is not there."""
     element = find_element(elements, (selection or {}).get("id"))
     if element is None:
@@ -143,8 +165,10 @@ def inspector_view(elements: cyto.Elements, selection: Mapping[str, Any] | None,
         return _edge_view(elements, data["source"], data["target"], data.get("weight", 1.0))
     self_weight = data.get("self_weight", 1.0)
     return {**_opened("node", data["id"]), "node_hidden": False, "edge_hidden": True,
-            "node_title": node_title(data), "node_role": data.get("role", REGULAR),
+            "node_title": node_title(data, model), "node_role": data.get("role", REGULAR),
+            "node_stubborn": stubborn_groups(data),
             "node_self": self_weight, "node_self_share": _self_share_of(elements, data["id"], self_weight),
+            "node_self_fixed": cyto.holds(data, STUBBORN),
             "node_initial": data.get("initial"), "node_info": _node_info(elements, data["id"], result)}
 
 
@@ -161,10 +185,10 @@ def inspector_view(elements: cyto.Elements, selection: Mapping[str, Any] | None,
         reverse=Input(ids.REVERSE, "n_clicks"),
     ),
     state=dict(elements=State(ids.GRAPH, "elements"), selection=State(ids.SELECTION, "data"),
-               result=State(ids.RESULT, "data")),
+               result=State(ids.RESULT, "data"), model=State(ids.MODEL, "value")),
     prevent_initial_call=True,
 )
-def inspect(tap_node, tap_edge, mode, elements, selection, result, **_triggers):
+def inspect(tap_node, tap_edge, mode, elements, selection, result, model=None, **_triggers):
     """Open the tapped agent or tie, or close the inspector."""
     triggered = {t["prop_id"] for t in ctx.triggered}
     elements = elements or []
@@ -181,7 +205,7 @@ def inspect(tap_node, tap_edge, mode, elements, selection, result, **_triggers):
     if mode != "select" or triggered & CLEARS_SELECTION:
         return {**_closed(), "message": no_update}
     if f"{ids.GRAPH}.tapNode" in triggered:
-        view = inspector_view(elements, {"kind": "node", "id": tap_node["data"]["id"]}, result)
+        view = inspector_view(elements, {"kind": "node", "id": tap_node["data"]["id"]}, result, model)
     elif f"{ids.GRAPH}.tapEdge" in triggered:
         view = inspector_view(elements, {"kind": "edge", "id": tap_edge["data"]["id"]})
     else:
@@ -242,25 +266,26 @@ def _local_control(param: LocalParameter, value: Any, context: dict[str, Any], g
                      placeholder=placeholder)
 
 
-def _share_control(kind: str, key: str, share: float | None, used: float | None = None) -> dbc.Col:
+def _share_control(kind: str, key: str, share: float | None, used: float | None = None,
+                   fixed: bool = False) -> dbc.Col:
     """Normalised twin of an own weight. While it depends on weights drawn at random it is
-    empty, showing ``used``, its value in the last run, if known."""
+    empty, showing ``used``, its value in the last run, if known. ``fixed``: set by stubbornness."""
     placeholder = None if share is not None else "random" if used is None else f"{used:.4g} (random)"
     # no min/max: an out-of-range value must reach the server and be reported
     field = dbc.Input(id={"type": SHARE_GROUPS[kind], "key": key}, type="number", step="any",
-                      size="sm", value=share, placeholder=placeholder)
+                      size="sm", value=share, placeholder=placeholder, disabled=fixed)
     return dbc.Col([dbc.Label("Normalised, 0 to 1", className="param-label"), field], xs=6)
 
 
 def local_fields(kind: str, params: tuple[LocalParameter, ...], local: dict[str, Any],
                  context: dict[str, Any], shares: Mapping[str, float | None] | None = None,
-                 used: Mapping[str, float] | None = None) -> list:
+                 used: Mapping[str, float] | None = None, fixed: frozenset[str] = frozenset()) -> list:
     """Fields for the own values ``local`` of the inspected agent or tie that the model uses
     (none if there are no such values).
 
     Values with a section are grouped under its title. A key of ``shares`` gets a normalised
-    field next to it, holding the given value. ``used`` holds the values the last run used
-    (``share:<key>`` for a normalised one).
+    field next to it, holding the given value; disabled for a key of ``fixed``. ``used`` holds
+    the values the last run used (``share:<key>`` for a normalised one).
     """
     params = tuple(p for p in params if p.used(context))
     if not params:
@@ -279,7 +304,8 @@ def local_fields(kind: str, params: tuple[LocalParameter, ...], local: dict[str,
                                     _local_control(p, local.get(p.key), context, group,
                                                    used.get(p.key))], xs=6))
             if p.key in shares:
-                columns.append(_share_control(kind, p.key, shares[p.key], used.get(f"share:{p.key}")))
+                columns.append(_share_control(kind, p.key, shares[p.key], used.get(f"share:{p.key}"),
+                                              p.key in fixed))
         fields += [html.Div(section or LOCAL_TITLES[kind], className="local-title"),
                    dbc.Row(columns, className="g-2")]
     note = [html.P(LOCAL_NOTE), *(html.P([html.Strong(p.parameter.label), ": ", p.parameter.help])
@@ -332,18 +358,79 @@ def show_local_fields(selection, role, model, model_values, model_ids, elements,
     used = _values_used(result, model, element)
     if cyto.is_node(element):
         params = spec.local_parameters_for(role or REGULAR)
+        fixed = _fixed(spec, params, element["data"])
         shares = {}
         if LOCAL_INTERPRETATION_SELF_WEIGHT in params and LOCAL_INTERPRETATION_SELF_WEIGHT.used(context):
             shares[LOCAL_INTERPRETATION_SELF_WEIGHT.key] = _interpretation_self_share(
                 elements, element["data"]["id"], context, local.get(LOCAL_INTERPRETATION_SELF_WEIGHT.key))
-        return local_fields("node", params, local, context, shares, used), []
+        return local_fields("node", params, local, context, shares, used, fixed), []
+    listener = find_element(elements, element["data"]["target"]) or {"data": {}}
     params = spec.local_parameters_for(None)
+    fixed = _fixed(spec, params, listener["data"])
     shares = {}
     if LOCAL_INTERPRETATION_WEIGHT in params and LOCAL_INTERPRETATION_WEIGHT.used(context):
         data = element["data"]
         shares[LOCAL_INTERPRETATION_WEIGHT.key] = _interpretation_share(
             elements, data["source"], data["target"], context, local.get(LOCAL_INTERPRETATION_WEIGHT.key))
-    return [], local_fields("edge", params, local, context, shares, used)
+    return [], local_fields("edge", params, local, context, shares, used, fixed)
+
+
+def _fixed(spec, params: tuple[LocalParameter, ...], listener: Mapping[str, Any]) -> frozenset[str]:
+    """Keys of ``params`` weighing a network the ``listener`` node is stubborn in."""
+    stubborn = {c.key for c in spec.channels if cyto.holds(listener, c.stubborn)}
+    return frozenset(p.key for p in params if p.channel in stubborn)
+
+
+def stubborn_note(elements: cyto.Elements, edge_id: str | None, model: str) -> str | None:
+    """Which channels do not use the tie ``edge_id``: those its listener is stubborn in."""
+    edge = find_element(elements, edge_id)
+    if edge is None or cyto.is_node(edge):
+        return None
+    listener = (find_element(elements, edge["data"]["target"]) or {"data": {}})["data"]
+    spec = MODELS.get(model)
+    unused = [c.network for c in spec.channels if cyto.holds(listener, c.stubborn)]
+    if not unused:
+        return None
+    return (f"Agent {edge['data']['target']} is stubborn, so it listens to nobody in: "
+            f"{', '.join(unused)}. That network does not use this tie; its values are kept for when "
+            "the agent stops being stubborn.")
+
+
+@callback(
+    Output(ids.EDGE_NOTE, "children"),
+    Input(ids.SELECTION, "data"),
+    Input(ids.MODEL, "value"),
+    Input(ids.VERSION, "data"),
+    State(ids.GRAPH, "elements"),
+)
+def show_edge_note(selection, model, _, elements):
+    """Note on the inspected tie when a channel does not use it."""
+    if (selection or {}).get("kind") != "edge":
+        return None
+    return stubborn_note(elements or [], selection.get("id"), model)
+
+
+@callback(
+    Output(ids.NODE_ROLE, "value", allow_duplicate=True),
+    Output(ids.NODE_STUBBORN, "value", allow_duplicate=True),
+    Input(ids.NODE_ROLE, "value"),
+    Input(ids.NODE_STUBBORN, "value"),
+    prevent_initial_call=True,
+)
+def sync_stubborn(role, stubborn):
+    """Keep the role and the "Stubborn in" checklist in step: the first channel's stubborn
+    agents are those with the stubborn role."""
+    stubborn = list(stubborn or [])
+    if ctx.triggered_id == ids.NODE_ROLE:
+        wanted = [g for g in stubborn if g != STUBBORN] + ([STUBBORN] if role == STUBBORN else [])
+        if sorted(wanted) == sorted(stubborn):
+            raise PreventUpdate
+        return no_update, wanted
+    if STUBBORN in stubborn and role != STUBBORN:
+        return STUBBORN, no_update
+    if STUBBORN not in stubborn and role == STUBBORN:
+        return REGULAR, no_update
+    raise PreventUpdate
 
 
 def _values_used(result: str | None, model: str, element: Mapping[str, Any]) -> dict[str, float]:
@@ -438,7 +525,10 @@ def _interpretation_rest(elements: cyto.Elements, source: str, target: str,
 
 def _interpretation_self_share(elements: cyto.Elements, node_id: str, context: Mapping[str, Any],
                                weight: Any) -> float | None:
-    """Normalised A' weight of an agent on itself with own value ``weight`` (``None``: the scenario's)."""
+    """Normalised A' weight of an agent on itself with own value ``weight`` (``None``: the
+    scenario's); 1 if the agent is stubborn in interpretations."""
+    if _stubborn(elements, node_id, STUBBORN_INTERPRETATIONS):
+        return 1.0
     if weight is None or weight == "":
         weight = _interpretation_self_weight(elements, node_id, context)
     trust = _interpretation_trust(elements, node_id, context)
@@ -449,7 +539,10 @@ def _interpretation_self_share(elements: cyto.Elements, node_id: str, context: M
 
 def _interpretation_share(elements: cyto.Elements, source: str, target: str,
                           context: Mapping[str, Any], weight: Any) -> float | None:
-    """Normalised A' weight of a tie with own value ``weight`` (``None``: the scenario's)."""
+    """Normalised A' weight of a tie with own value ``weight`` (``None``: the scenario's); 0 if
+    the listener is stubborn in interpretations."""
+    if _stubborn(elements, target, STUBBORN_INTERPRETATIONS):
+        return 0.0
     if weight is None or weight == "":
         tie = find_element(elements, f"{source}>{target}")
         weight = _interpretation_weight(tie["data"], context) if tie else None
@@ -509,6 +602,8 @@ def sync_edge_weight(weight, share, elements, selection):
         raise PreventUpdate
     source, _, target = selection["id"].partition(">")
     elements = elements or []
+    if _stubborn(elements, target, STUBBORN):
+        raise PreventUpdate  # its share stays 0
     rest = cyto.other_trust(elements, source, target)
     return _sync_weight_and_share(
         ctx.triggered_id == ids.EDGE_WEIGHT, weight, share,
@@ -533,6 +628,8 @@ def sync_self_weight(self_weight, share, elements, selection):
         raise PreventUpdate
     node_id = selection["id"]
     elements = elements or []
+    if _stubborn(elements, node_id, STUBBORN):
+        raise PreventUpdate  # its share stays 1
     trust = cyto.incoming_trust(elements, node_id)
     return _sync_weight_and_share(
         ctx.triggered_id == ids.NODE_SELF, self_weight, share,
@@ -564,6 +661,8 @@ def sync_interpretation_weight(weight, share, elements, selection, model, model_
         raise PreventUpdate
     source, _, target = selection["id"].partition(">")
     elements = elements or []
+    if _stubborn(elements, target, STUBBORN_INTERPRETATIONS):
+        raise PreventUpdate  # its share stays 0
     context = model_context(model, model_ids, model_values)
     weight_changed = ctx.triggered_id == INTERPRETATION_WEIGHT_ID
     rest = _interpretation_rest(elements, source, target, context)
@@ -606,6 +705,8 @@ def sync_interpretation_self_weight(weight, share, elements, selection, model, m
     if not selection or selection.get("kind") != "node":
         raise PreventUpdate
     node_id, elements = selection["id"], elements or []
+    if _stubborn(elements, node_id, STUBBORN_INTERPRETATIONS):
+        raise PreventUpdate  # its share stays 1
     context = model_context(model, model_ids, model_values)
     weight_changed = ctx.triggered_id == INTERPRETATION_SELF_ID
     trust = _interpretation_trust(elements, node_id, context)

@@ -29,12 +29,17 @@ from ....core.network import TOPOLOGIES
 from ....core.parameters import CUSTOM, required_number, resolve
 from ....core.population import role_counts, share_to_count
 from ....core.presets import PRESETS
-from ....core.roles import ASSIGNMENT_ORDER, REGULAR, ROLES
+from ....core.roles import ASSIGNMENT_ORDER, GROUP_ORDER, REGULAR, ROLES
 from ....core.scenario import SCENARIO_PARAMETERS, Scenario
 from ....core.validation import validate_scenario
 from ... import cyto
 from ...components import distribution_editor as editor
-from ...components.common import information_badge, reference_markdown, role_options
+from ...components.common import (
+    information_badge,
+    reference_markdown,
+    role_options,
+    role_swatch,
+)
 from ...components.controls import (
     collect,
     help_line,
@@ -76,8 +81,8 @@ def generator_scenario(controls: dict[str, Any]) -> Scenario:
         n_agents=required_number(controls["n_agents"], SCENARIO_PARAMETERS["n_agents"]),
         weighting=controls["weighting"],
         self_weight=required_number(controls["self_weight"], SCENARIO_PARAMETERS["self_weight"]),
-        composition=dict(zip(ASSIGNMENT_ORDER, (float(v or 0) for v in controls["shares"]), strict=True)),
-        placement=dict(zip(ASSIGNMENT_ORDER, controls["places"], strict=True)),
+        composition=dict(zip(GROUP_ORDER, (float(v or 0) for v in controls["shares"]), strict=True)),
+        placement=dict(zip(GROUP_ORDER, controls["places"], strict=True)),
         steps=required_number(controls["steps"], steps) if "steps" in controls else steps.default,
         seed=required_number(controls["seed"], SCENARIO_PARAMETERS["seed"]),
     )
@@ -97,8 +102,8 @@ def network_signature(scenario: Scenario) -> dict[str, Any]:
         "weighting": scenario.weighting,
         "self_weight": float(scenario.self_weight),
         "seed": int(scenario.seed),
-        "composition": {r: float(scenario.composition.get(r) or 0.0) for r in ASSIGNMENT_ORDER},
-        "placement": {r: scenario.placement.get(r) or "random" for r in ASSIGNMENT_ORDER},
+        "composition": {r: float(scenario.composition.get(r) or 0.0) for r in GROUP_ORDER},
+        "placement": {r: scenario.placement.get(r) or "random" for r in GROUP_ORDER},
     }
 
 
@@ -106,17 +111,19 @@ def explicit_scenario(controls: dict[str, Any], elements: cyto.Elements) -> tupl
     """Scenario that simulates exactly the network drawn in the editor, plus its node ids.
 
     ``n_agents`` is taken from the drawn network (the "Number of agents" control
-    only matters for Generate), and roles the model does not support become regular.
-    Only the local values the model uses for each agent's role are kept.
+    only matters for Generate), roles the model does not support become regular and
+    traits it lacks are dropped. Only the local values the model uses for each agent's
+    role are kept.
     """
     network, roles, initial, node_ids = cyto.from_elements(elements)
     spec = MODELS.get(controls["model"])
     roles = [r if r in spec.roles else REGULAR for r in roles]
+    traits = cyto.trait_agents(elements, spec.traits())
     agent_local, tie_local = cyto.local_values(elements)
     placeholder = {**controls, "n_agents": SCENARIO_PARAMETERS["n_agents"].default}
     scenario = generator_scenario(placeholder)
     scenario = scenario.replace(
-        n_agents=network.n_agents, network=network, roles=roles, initial_opinions=initial,
+        n_agents=network.n_agents, network=network, roles=roles, traits=traits, initial_opinions=initial,
         model_params=plans_by_index(scenario.model, scenario.model_params, node_ids),
         agent_params=_used(agent_local, lambda i: roles[i], spec),
         tie_params=_used(tie_local, lambda _: None, spec),
@@ -159,8 +166,8 @@ GENERATOR_STATE = dict(
     weighting=State(ids.WEIGHTING, "value"),
     self_weight=State(ids.SELF_WEIGHT, "value"),
     seed=State(ids.SEED, "value"),
-    shares=[State(ids.SHARE[r], "value") for r in ASSIGNMENT_ORDER],
-    places=[State(ids.PLACE[r], "value") for r in ASSIGNMENT_ORDER],
+    shares=[State(ids.SHARE[r], "value") for r in GROUP_ORDER],
+    places=[State(ids.PLACE[r], "value") for r in GROUP_ORDER],
 )
 # The same settings as inputs (the parameter ids are not values the user changes).
 SETTING_INPUTS = {
@@ -288,8 +295,8 @@ SCENARIO_OUTPUTS = ("loaded", "model", "topology", "n_agents", "weighting", "sel
         self_weight=Output(ids.SELF_WEIGHT, "value"),
         seed=Output(ids.SEED, "value"),
         steps=Output(ids.STEPS, "value"),
-        shares=[Output(ids.SHARE[r], "value") for r in ASSIGNMENT_ORDER],
-        places=[Output(ids.PLACE[r], "value") for r in ASSIGNMENT_ORDER],
+        shares=[Output(ids.SHARE[r], "value") for r in GROUP_ORDER],
+        places=[Output(ids.PLACE[r], "value") for r in GROUP_ORDER],
         lesson=Output(ids.LESSON, "children"),
         lesson_open=Output(ids.LESSON, "is_open"),
         lesson_color=Output(ids.LESSON, "color"),
@@ -328,7 +335,7 @@ def load_scenario(preset, upload, query, session, filename):
         scenario = Scenario.from_dict(payload["scenario"])
     except UPLOAD_ERRORS as error:
         return {**{k: no_update for k in SCENARIO_OUTPUTS},
-                "shares": [no_update] * len(ASSIGNMENT_ORDER), "places": [no_update] * len(ASSIGNMENT_ORDER),
+                "shares": [no_update] * len(GROUP_ORDER), "places": [no_update] * len(GROUP_ORDER),
                 "lesson": [html.Strong("Could not load this file. "), str(error)],
                 "lesson_open": True, "lesson_color": "danger", "preset_value": no_update,
                 "upload_contents": None}
@@ -343,8 +350,8 @@ def load_scenario(preset, upload, query, session, filename):
         self_weight=scenario.self_weight,
         seed=scenario.seed,
         steps=scenario.steps,
-        shares=[scenario.composition.get(r, 0.0) for r in ASSIGNMENT_ORDER],
-        places=[scenario.placement.get(r, "random") for r in ASSIGNMENT_ORDER],
+        shares=[scenario.composition.get(r, 0.0) for r in GROUP_ORDER],
+        places=[scenario.placement.get(r, "random") for r in GROUP_ORDER],
         lesson=[html.Strong(lesson[0]), html.Div(lesson[1]) if lesson[1] else None] if lesson else None,
         lesson_open=bool(lesson),
         lesson_color="info",
@@ -406,10 +413,16 @@ def _loaded_values(loaded: dict | None, field: str, match_field: str, match_valu
     output=dict(
         params=Output(ids.MODEL_PARAMS, "children"),
         summary=Output(ids.MODEL_SUMMARY, "children"),
-        hidden=[Output(ids.ROLE_ROW[r], "hidden") for r in ASSIGNMENT_ORDER],
+        hidden=[Output(ids.ROLE_ROW[r], "hidden") for r in GROUP_ORDER],
+        role_labels=[Output(ids.ROLE_LABEL[r], "children") for r in GROUP_ORDER],
         network_params=Output(ids.NETWORK_MODEL_PARAMS, "children"),
         agent_params=Output(ids.AGENT_MODEL_PARAMS, "children"),
-        role_params=[Output(ids.ROLE_PARAMS[r], "children") for r in ASSIGNMENT_ORDER],
+        role_params=[Output(ids.ROLE_PARAMS[r], "children") for r in GROUP_ORDER],
+        stubborn_options=Output(ids.NODE_STUBBORN, "options"),
+        stubborn_hidden=Output(ids.NODE_STUBBORN_WRAP, "hidden"),
+        channel_options=Output(ids.CHANNEL, "options"),
+        channel_value=Output(ids.CHANNEL, "value"),
+        channel_hidden=Output(ids.CHANNEL_WRAP, "hidden"),
         paint_options=Output(ids.PAINT_ROLE, "options"),
         paint_value=Output(ids.PAINT_ROLE, "value"),
         node_roles=Output(ids.NODE_ROLE, "options"),
@@ -417,12 +430,15 @@ def _loaded_values(loaded: dict | None, field: str, match_field: str, match_valu
         panel_for=Output(ids.MODEL_PANEL_FOR, "data"),
     ),
     inputs=dict(model=Input(ids.MODEL, "value"), loaded=Input(ids.LOADED, "data")),
-    state=dict(paint_role=State(ids.PAINT_ROLE, "value")),
+    state=dict(paint_role=State(ids.PAINT_ROLE, "value"), channel=State(ids.CHANNEL, "value")),
 )
-def render_model_panel(model, loaded, paint_role):
+def render_model_panel(model, loaded, paint_role, channel=None):
     spec = MODELS.get(model)
     values = _loaded_values(loaded, "model_params", "model", model)
-    options = role_options(spec.roles)
+    options = role_options(spec.roles, spec.group_label)
+    groups = (*spec.roles, *spec.traits())
+    channels = [{"label": c.network, "value": c.key} for c in spec.channels]
+    single = len(spec.channels) < 2
 
     def controls(section, role=None):
         chosen = [p for p in spec.parameters if p.section == section and p.role == role]
@@ -435,8 +451,15 @@ def render_model_panel(model, loaded, paint_role):
         agent_params=controls("agents"),
         summary=[html.Div(information_badge(spec.family), className="mb-1"),
                  spec.summary, " ", html.A("How does it work?", href=f"/learn/{model}")],
-        hidden=[r not in spec.roles for r in ASSIGNMENT_ORDER],
-        role_params=[controls("agents", r) for r in ASSIGNMENT_ORDER],
+        hidden=[r not in groups for r in GROUP_ORDER],
+        role_labels=[role_swatch(r, spec.group_label(r)) if r in groups else no_update for r in GROUP_ORDER],
+        role_params=[controls("agents", r) for r in GROUP_ORDER],
+        # values: the stubborn role or trait of each channel, as the inspector reads them
+        stubborn_options=[{"label": c.label.lower(), "value": c.stubborn} for c in spec.channels],
+        stubborn_hidden=single,
+        channel_options=channels,
+        channel_value=channel if channel in {c.key for c in spec.channels} else spec.channels[0].key,
+        channel_hidden=single,
         paint_options=options,
         # keep the select's value among its options, or Paint would silently ignore every click
         paint_value=paint_role if paint_role in spec.roles else REGULAR,
@@ -519,17 +542,20 @@ def render_topology_panel(topology, loaded):
 @callback(
     Output(ids.COMPOSITION_WARNING, "children"),
     Output(ids.COMPOSITION_WARNING, "is_open"),
-    [Input(ids.SHARE[r], "value") for r in ASSIGNMENT_ORDER],
+    [Input(ids.SHARE[r], "value") for r in GROUP_ORDER],
     Input(ids.MODEL, "value"),
     Input(ids.N_AGENTS, "value"),
 )
 def check_composition(*args):
-    """Warn when the shares, rounded per role as Generate rounds them, exceed the population."""
+    """Warn when the role shares, rounded per role as Generate rounds them, exceed the population.
+
+    Traits go on top of roles, so their shares are not added.
+    """
     *shares, model, n_agents = args
     if n_agents is None:
         return None, False  # Generate reports the invalid number of agents
     allowed = MODELS.get(model).roles
-    composition = {r: float(s or 0) for r, s in zip(ASSIGNMENT_ORDER, shares, strict=True)}
+    composition = {r: float(s or 0) for r, s in zip(GROUP_ORDER, shares, strict=True)}
     try:
         role_counts(int(n_agents), composition, allowed)
     except ValueError as error:

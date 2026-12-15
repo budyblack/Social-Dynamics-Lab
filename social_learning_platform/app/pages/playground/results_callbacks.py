@@ -15,10 +15,11 @@ from dash.exceptions import PreventUpdate
 from ....core.ensemble import BANDS, DEFAULT_BAND, Ensemble, run_ensemble, seed_range, spread
 from ....core.metrics import ALL_UPDATING, Metric, metrics_of, summarize
 from ....core.models import MODELS
+from ....core.models.shared_interpretations import SharedInterpretationLearning
 from ....core.models.social_learning import state_label
 from ....core.roles import ROLES, STUBBORN
 from ....core.scenario import Scenario
-from ....core.simulation import SimulationResult
+from ....core.simulation import SimulationResult, effective_networks, without_unused_ties
 from ....core.theory import TheoryReport, analyze
 from ... import cyto, figures
 from ...components.common import format_number, stat_tile
@@ -221,6 +222,63 @@ def list_states(result, state):
     return options, state_index(run, state), len(names) < 2
 
 
+def _choice(value: Any, count: int) -> int:
+    """Option index from a select value (a string); 0 if it is not valid."""
+    try:
+        index = int(value)
+    except (TypeError, ValueError):
+        return 0
+    return index if 0 <= index < count else 0
+
+
+@callback(
+    Output(ids.INTERPRETATION_TAB, "tab_style"),
+    Output(ids.INTERPRETATION_STATE, "options"),
+    Output(ids.INTERPRETATION_STATE, "value"),
+    Output(ids.INTERPRETATION_SIGNAL, "options"),
+    Output(ids.INTERPRETATION_SIGNAL, "value"),
+    Output(ids.RESULT_TABS, "active_tab"),
+    Input(ids.RESULT, "data"),
+    State(ids.INTERPRETATION_STATE, "value"),
+    State(ids.INTERPRETATION_SIGNAL, "value"),
+    State(ids.RESULT_TABS, "active_tab"),
+)
+def list_interpretations(result, state, signal, tab):
+    """Show the interpretations tab, with one option per state and signal, for models that have
+    interpretations."""
+    run = RESULTS.get(result)
+    model = run.result.model if run else None
+    if not isinstance(model, SharedInterpretationLearning):
+        return ({"display": "none"}, [], 0, [], 0,
+                "trajectories" if tab == "interpretations" else no_update)
+    d, m = model.params["n_states"], model.params["n_signals"]
+    states = [{"label": state_label(k), "value": k} for k in range(d)]
+    signals = [{"label": f"ω{j + 1} (points at {state_label(j) if j < d else 'no state'})", "value": j}
+               for j in range(m)]
+    return None, states, _choice(state, d), signals, _choice(signal, m), no_update
+
+
+@callback(
+    Output(ids.INTERPRETATIONS, "figure"),
+    Input(ids.RESULT, "data"),
+    Input(ids.INTERPRETATION_STATE, "value"),
+    Input(ids.INTERPRETATION_SIGNAL, "value"),
+    Input(ids.SHOW_AGENTS, "value"),
+    Input(ids.AGENT, "value"),
+    Input(ids.BAND, "value"),
+    State(ids.FRAME, "value"),
+)
+def plot_interpretations(result, state, signal, show_lines, agent, band, frame):
+    run = RESULTS.get(result)
+    model = run.result.model if run else None
+    if not isinstance(model, SharedInterpretationLearning):
+        return figures.empty_figure(EMPTY_MESSAGE)
+    return figures.interpretations(
+        run.ensemble, show_lines, _frame_time(run, frame), run.node_ids, agent_index(run, agent),
+        band if band in BANDS else DEFAULT_BAND, _choice(state, model.params["n_states"]),
+        _choice(signal, model.params["n_signals"]))
+
+
 @callback(
     Output(ids.SHOW_AGENTS, "label"),
     Output(ids.SHOW_AGENTS, "disabled"),
@@ -271,7 +329,25 @@ def move_time_marker(frame, result):
     run = RESULTS.get(result)
     if run is None:
         raise PreventUpdate
-    t = _frame_time(run, frame)
+    return _time_marker(_frame_time(run, frame))
+
+
+@callback(
+    Output(ids.INTERPRETATIONS, "figure", allow_duplicate=True),
+    Input(ids.FRAME, "value"),
+    State(ids.RESULT, "data"),
+    prevent_initial_call=True,
+)
+def move_interpretation_marker(frame, result):
+    """The same time marker on the interpretations plot, when it is drawn."""
+    run = RESULTS.get(result)
+    if run is None or not isinstance(run.result.model, SharedInterpretationLearning):
+        raise PreventUpdate
+    return _time_marker(_frame_time(run, frame))
+
+
+def _time_marker(t: float) -> Patch:
+    """Patch moving the time marker (``shapes[0]`` of a trajectory figure) to ``t``."""
     patch = Patch()
     patch["layout"]["shapes"][0]["x0"] = t
     patch["layout"]["shapes"][0]["x1"] = t
@@ -512,14 +588,21 @@ def switch_theory_view(view, result):
     prevent_initial_call=True,
 )
 def download_scenario(clicks, **kw):
-    """Save the scenario on screen (controls and canvas), whether or not it has been run."""
+    """Save the scenario on screen (controls and canvas), whether or not it has been run.
+
+    Ties no channel uses are left out; ``effective_networks`` lists each channel's network
+    (informative, not read back).
+    """
     try:
         scenario, _, positions = scenario_on_screen(kw)
+        scenario = without_unused_ties(scenario)
+        networks = {key: network.to_dict() for key, network in effective_networks(scenario).items()}
     except ValueError as error:
         return dict(file=no_update, status=_alert(f"Nothing to save: {error}"))
     # network_edited lets a reopened file keep hand edits when settings change (see edit_network).
     payload = {"scenario": scenario.to_dict(), "positions": positions,
-               "network_edited": bool((kw.get("source") or {}).get("edited", True))}
+               "network_edited": bool((kw.get("source") or {}).get("edited", True)),
+               "effective_networks": networks}
     return dict(file=dict(content=json.dumps(payload, indent=2), filename="scenario.json"),
                 status=no_update)
 
@@ -548,8 +631,6 @@ def trajectory_table(r: SimulationResult, node_ids: list[str]) -> pd.DataFrame:
         "role": np.tile(r.roles, frames),
         "value": r.observable.ravel(),
     })
-    if r.model.observable_kind == "belief":
-        beliefs = np.exp(r.states).reshape(frames * n, -1)
-        for k in range(beliefs.shape[1]):
-            table[f"belief_state_{k}"] = beliefs[:, k]
+    for name, series in r.model.export_series(r.states).items():
+        table[name] = series.ravel()
     return table

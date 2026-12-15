@@ -9,6 +9,7 @@ from functools import cached_property
 import numpy as np
 
 from .models import OpinionModel, create_model
+from .network import Network
 from .population import Population
 from .roles import STUBBORN
 from .scenario import MAX_STEPS, Scenario, build_population
@@ -118,6 +119,28 @@ class _StepRecorder:
         return [{key: StepStats(*s[:, :, i]) for key, s in self.summary.items()} for i in range(count)]
 
 
+def prepared_model(scenario: Scenario) -> OpinionModel:
+    """Model of ``scenario`` bound to its population, before any step."""
+    model = create_model(scenario.model, scenario.model_params)
+    model.setup(build_population(scenario, model.roles, model.traits()), scenario.streams)
+    return model
+
+
+def effective_networks(scenario: Scenario) -> dict[str, Network]:
+    """Network each channel of ``scenario`` uses, with its unnormalised weights."""
+    return prepared_model(scenario).effective_networks()
+
+
+def without_unused_ties(scenario: Scenario) -> Scenario:
+    """Explicit ``scenario`` without the ties no channel uses (their listener is stubborn in all)."""
+    used = {(u, v) for network in effective_networks(scenario).values() for u, v, _ in network.edges}
+    network = scenario.network
+    edges = [(u, v, w) for u, v, w in network.edges if (u, v) in used]
+    return scenario.replace(
+        network=Network(network.n_agents, edges, list(network.self_weights)),
+        tie_params={tie: values for tie, values in scenario.tie_params.items() if tie in used})
+
+
 def simulate(scenario: Scenario, max_frames: int = MAX_FRAMES) -> SimulationResult:
     """Simulate ``scenario``, storing at most ``max_frames`` full frames.
 
@@ -129,7 +152,7 @@ def simulate(scenario: Scenario, max_frames: int = MAX_FRAMES) -> SimulationResu
     if not 1 <= steps <= MAX_STEPS:
         raise ValueError(f"The number of steps must be between 1 and {MAX_STEPS}.")
     model = create_model(scenario.model, scenario.model_params)
-    population = build_population(scenario, model.roles)
+    population = build_population(scenario, model.roles, model.traits())
     state = model.setup(population, scenario.streams)
 
     recorder = _StepRecorder(steps, population.n_agents, len(model.observable_names()),

@@ -145,6 +145,37 @@ def trajectories(
     return _finish_trajectories(fig, current_time, result.model.observable_label_of(index))
 
 
+def interpretations(
+    ensemble: Ensemble,
+    show_lines: bool,
+    current_time: float | None,
+    node_ids: Sequence[str] | None,
+    agent: int | None,
+    band: str,
+    state: int,
+    signal: int,
+) -> go.Figure:
+    """ℓ_i,t(ω|θ) over time, drawn as ``ensemble_trajectories``, with the data fᵢ(ω) dashed.
+
+    The data line of a role is the mean of fᵢ(ω) over its agents that receive signals (and
+    over seeds); with ``agent`` it is that agent's own.
+    """
+    model = ensemble.reference.model
+    fig = ensemble_trajectories(ensemble, show_lines, current_time, node_ids, agent, band,
+                                model.interpretation_index(state, signal))
+    data = np.mean([run.model.data_probability(signal) for run in ensemble.runs], axis=0)
+    roles = ensemble.roles
+    groups = ({roles[agent]: np.array([agent])} if agent is not None
+              else ensemble.reference.population.groups())
+    for role, members in groups.items():
+        values = data[members]
+        if np.isfinite(values).any():
+            fig.add_hline(y=float(np.nanmean(values)), line=dict(color=ROLE_COLORS[role], dash="dash", width=1.5),
+                          annotation_text=f"f(ω{signal + 1}), {ROLES[role].label.lower()}",
+                          annotation_position="top left", annotation_font_size=10)
+    return fig
+
+
 def _spread_traces(
     fig: go.Figure,
     times: np.ndarray,

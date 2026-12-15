@@ -178,7 +178,8 @@ class DeGroot(ScalarOpinionModel):
         DeGroot does not discuss stubborn agents. A stubborn agent is the case $w_{ii} = 1$, which
         his model allows, and Proskurnikov & Tempo (2017, Sect. 3.6) study it: if everyone listens,
         directly or through others, to at least one stubborn agent, opinions settle (Cor. 14) at
-        values fixed by the stubborn agents' opinions. An agent with no incoming ties also keeps
+        values fixed by the stubborn agents' opinions. Its ties to the agents it would listen to
+        carry no weight, so the network leaves them out. An agent with no incoming ties also keeps
         its opinion forever ($w_{ii} = 1$).
         """
     insights = (
@@ -444,7 +445,9 @@ class Deffuant(ScalarOpinionModel):
         meetings, $n$ being the number of agents (Deffuant et al. count time in blocks of 1000
         meetings). Trust weights and self-confidence play no role: only who is tied to whom
         matters. Stubborn agents, who never move but still pull agents within $\varepsilon$ of
-        them, are this platform's addition, and so are the camp and centrist initial
+        them, are this platform's addition. A stubborn agent listens to nobody, so the ties into it
+        are dropped and its neighbours meet it only through the ties they listen through. The camp
+        and centrist initial
         distributions (the papers above start from uniform opinions). The inspector can also give
         an agent its own bound $\varepsilon_i$, which decides whether that agent moves in a
         meeting, and a tie its own $\mu_{ij}$. The results above use one $\varepsilon$ and one
@@ -481,7 +484,7 @@ class Deffuant(ScalarOpinionModel):
     )
 
     def prepare(self) -> None:
-        edges = [(u, v) for u, v, w in self.population.network.edges if u != v and w > 0]
+        edges = [(u, v) for u, v, w in self.channel_network(self.channels[0]).edges if u != v and w > 0]
         pairs = set(edges)
         self.edges = np.array(edges, dtype=int).reshape(-1, 2)
         self.mutual = np.array([(v, u) in pairs for u, v in edges], dtype=bool)

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from ..channels import INTERPRETATIONS
 from ..models.shared_interpretations import SharedInterpretationLearning
 from ..models.social_learning import TRUE_STATE, log_normalize, state_label
 from ..simulation import SimulationResult
@@ -44,8 +45,8 @@ def analyze(result: SimulationResult) -> TheoryReport:
         return TheoryReport(False, "This analysis applies only to the shared-interpretations model.")
     if model.stubborn.any():
         return TheoryReport(
-            False, "The paper's results assume that every agent updates its belief and its "
-                   "interpretation, so they do not cover stubborn agents.")
+            False, "The paper's results assume that every agent updates its belief, so they do "
+                   "not cover agents stubborn in beliefs.")
     centrality = stationary_distribution(model.weights)
     if centrality is None:
         return TheoryReport(
@@ -56,9 +57,10 @@ def analyze(result: SimulationResult) -> TheoryReport:
     if shared is not None and not converges(shared):
         return TheoryReport(
             False, "In the interpretation network, at least two groups of agents listen only to "
-                   "their own group, or influence goes round in a cycle without any agent weighing "
-                   "its own interpretation. Interpretations then need not reach a consensus, which "
-                   "the predictions require.")
+                   "their own group (two agents stubborn in interpretations are two such groups), or "
+                   "influence goes round in a cycle without any agent weighing its own "
+                   "interpretation. Interpretations then need not reach a consensus, which the "
+                   "predictions require.")
 
     initial = model.initial_log_interpretations
     wrong_states = list(range(1, model.params["n_states"]))
@@ -80,10 +82,11 @@ def analyze(result: SimulationResult) -> TheoryReport:
         regime, outcome = "boundary", np.nan
     agents = np.arange(model.population.n_agents)
     horizon = max(1, int(result.times[-1]))
-    final = result.states[-1]
+    final = model.log_beliefs(result.states[-1])
+    fixed = model.population.stubborn_in(INTERPRETATIONS).any() and shared is not None
     return TheoryReport(
         True,
-        _message(shared is not None, worst_state),
+        _message(shared is not None, worst_state, fixed),
         regime=regime,
         agents=agents,
         wrong_states=wrong_states,
@@ -98,7 +101,7 @@ def analyze(result: SimulationResult) -> TheoryReport:
     )
 
 
-def _message(shared: bool, worst_state: int) -> str:
+def _message(shared: bool, worst_state: int, fixed: bool = False) -> str:
     """Explanation shown with the prediction."""
     reading, source = ("ℓ*(·|θ)", "Thm. 5.4") if shared else ("ℓᵢ,₀(·|θ)", "Thm. 5.4 and Remark 7.2")
     rates = (
@@ -114,8 +117,12 @@ def _message(shared: bool, worst_state: int) -> str:
     if not shared:
         return ("Interpretations stay private, so each agent reads its signals with its own initial "
                 "interpretation ℓᵢ,₀. " + rates + simulated)
+    stubborn = ("Here one agent is stubborn in interpretations and every other agent hears it, "
+                "so ℓ* is its interpretation. The paper assumes a strongly connected interpretation "
+                "network; the prediction uses only that interpretations converge, which holds here "
+                "(this platform's extension). ") if fixed else ""
     return ("Interpretations converge to the consensus ℓ*, a weighted geometric mean of the initial "
             "ones with weights given by the stationary distribution of the interpretation network "
-            "(Thm. 4.4). " + rates + "The rates without sharing use each agent's own ℓᵢ,₀ instead "
+            "(Thm. 4.4). " + stubborn + rates + "The rates without sharing use each agent's own ℓᵢ,₀ instead "
             "(the paper's C^NS, Def. 7.1). " + simulated + " In a short run they also include the "
             "time interpretations take to agree.")

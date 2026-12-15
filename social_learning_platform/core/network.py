@@ -59,6 +59,11 @@ class Network:
         matrix[isolated, isolated] = 1.0
         return matrix / matrix.sum(axis=1, keepdims=True)
 
+    def without_listening(self, agents: np.ndarray) -> Network:
+        """Copy without the ties the ``agents`` (a boolean mask) listen through."""
+        return Network(self.n_agents, [(u, v, w) for u, v, w in self.edges if not agents[v]],
+                       list(self.self_weights))
+
     def to_digraph(self) -> nx.DiGraph:
         graph = nx.DiGraph()
         graph.add_nodes_from(range(self.n_agents))

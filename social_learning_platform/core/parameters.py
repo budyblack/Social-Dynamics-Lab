@@ -118,7 +118,8 @@ class LocalParameter:
     the value used without an own one (default: the model parameter with the same key), and
     ``applies``, if set, tells whether the value is used at all, both given the model parameters.
     ``section``, if set, names the part of the model the value belongs to (such as a second
-    network), under which the inspector groups it.
+    network), under which the inspector groups it. ``channel``, if set, is the key of the channel
+    whose network the value weighs: unused for a listener stubborn in that channel.
     """
 
     parameter: Parameter
@@ -127,6 +128,7 @@ class LocalParameter:
     fallback: Callable[[Mapping[str, Any]], str] | None = None
     applies: Callable[[Mapping[str, Any]], bool] | None = None
     section: str | None = None
+    channel: str | None = None
 
     def used(self, context: Mapping[str, Any]) -> bool:
         """Whether the model uses this value given the model parameters ``context``."""
