@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -383,16 +384,33 @@ def _partial_note(metric: str) -> str:
     return "never reached" if metric in TIME_METRICS else "undefined"
 
 
-def sweep_line(df: pd.DataFrame, path: str, label: str, metric: str, groups: Sequence[str]) -> go.Figure:
-    """Metric vs one swept parameter: mean ± 1 sd over the runs with a value, one line per group.
+Categories = Sequence[Sequence[Any]] | None  # (value, label) of each option of an axis, in order
 
-    Hollow markers flag points where not every run has a value (time metrics: not every run
-    reached the threshold); the hover gives the count at every point.
+
+def _labelled(summary: pd.DataFrame, path: str, categories: Categories) -> pd.DataFrame:
+    """``summary`` with the options of ``path`` replaced by their labels, in the axis order."""
+    if not categories:
+        return summary
+    order = {value: i for i, (value, _) in enumerate(categories)}
+    names = {value: name for value, name in categories}
+    summary = summary.sort_values(path, key=lambda column: column.map(order), kind="stable")
+    return summary.assign(**{path: summary[path].map(names)})
+
+
+def sweep_line(df: pd.DataFrame, path: str, label: str, metric: str, groups: Sequence[str],
+               categories: Categories = None) -> go.Figure:
+    """Metric vs one swept parameter: mean ± 1 sd over the runs with a value, one series per group.
+
+    A numeric parameter gives a line with a ±1 sd band. A parameter with named options
+    (``categories``) gives one point per option and group, with a ±1 sd error bar, since a
+    line between options would suggest values in between. Hollow markers flag points where
+    not every run has a value (time metrics: not every run reached the threshold); the hover
+    gives the count at every point.
     """
     fig = go.Figure()
     any_partial, never = False, []
     for group in groups:
-        data = sweep_summary(df, [path], metric, group)
+        data = _labelled(sweep_summary(df, [path], metric, group), path, categories)
         if data.empty:
             continue
         color, name = group_color(group), group_label(group)
@@ -401,17 +419,20 @@ def sweep_line(df: pd.DataFrame, path: str, label: str, metric: str, groups: Seq
         any_partial |= bool((partial & (data["reached"] > 0)).any())
         prefix = f"{name}: " if len(groups) > 1 else ""
         never += [f"{prefix}{label} = {x}" for x in data.loc[data["reached"] == 0, path]]
-        fig.add_trace(go.Scatter(
-            x=np.concatenate([data[path], data[path][::-1]]),
-            y=np.concatenate([data["mean"] + std, (data["mean"] - std)[::-1]]),
-            mode="lines", fill="toself", fillcolor=_rgba(color, 0.1), line=dict(width=0),
-            hoverinfo="skip", showlegend=False, legendgroup=group,
-        ))
-        fig.add_trace(go.Scatter(x=data[path], y=data["mean"], mode="lines", name=name, legendgroup=group,
-                                 line=dict(width=2, color=color), hoverinfo="skip"))
+        if not categories:
+            fig.add_trace(go.Scatter(
+                x=np.concatenate([data[path], data[path][::-1]]),
+                y=np.concatenate([data["mean"] + std, (data["mean"] - std)[::-1]]),
+                mode="lines", fill="toself", fillcolor=_rgba(color, 0.1), line=dict(width=0),
+                hoverinfo="skip", showlegend=False, legendgroup=group,
+            ))
+            fig.add_trace(go.Scatter(x=data[path], y=data["mean"], mode="lines", name=name,
+                                     legendgroup=group, line=dict(width=2, color=color), hoverinfo="skip"))
         counts = [reached_text(metric, int(r), int(n)) for r, n in zip(data["reached"], data["runs"])]
         fig.add_trace(go.Scatter(
-            x=data[path], y=data["mean"], mode="markers", name=name, legendgroup=group, showlegend=False,
+            x=data[path], y=data["mean"], mode="markers", name=name, legendgroup=group,
+            showlegend=bool(categories), offsetgroup=group if categories else None,
+            error_y=dict(type="data", array=std, color=color, thickness=1.5, width=4) if categories else None,
             marker=dict(size=9, color=[SURFACE if p else color for p in partial],
                         symbol="circle",
                         line=dict(color=[color if p else "white" for p in partial], width=2)),
@@ -429,18 +450,31 @@ def sweep_line(df: pd.DataFrame, path: str, label: str, metric: str, groups: Seq
         _note(fig, f"{_partial_note(metric).capitalize()} in any run (no point drawn): "
               + "; ".join(never[:6]) + (" …" if len(never) > 6 else ""))
     fig.update_layout(xaxis_title=label, yaxis_title=METRICS.get(metric).label, hovermode="closest")
+    if categories:
+        fig.update_layout(scattermode="group")
+        fig.update_xaxes(type="category", categoryorder="array", categoryarray=[n for _, n in categories])
     return fig
 
 
 def sweep_heatmap(
-    df: pd.DataFrame, paths: Sequence[str], labels: Sequence[str], metric: str, groups: Sequence[str]
+    df: pd.DataFrame, paths: Sequence[str], labels: Sequence[str], metric: str, groups: Sequence[str],
+    categories: Sequence[Categories] = (None, None),
 ) -> go.Figure:
     """Metric (mean over the runs with a value) over a grid of two parameters, one panel per group.
 
     All panels share one colour scale. A white dot marks cells where not every run has a
     value (time metrics: not every run reached the threshold), a grey cross cells where none has.
+    An axis with named options (``categories``) lists them by label, in the axis order.
     """
-    summaries = [(g, sweep_summary(df, paths, metric, g)) for g in groups]
+    def summary(group: str) -> pd.DataFrame:
+        s = sweep_summary(df, paths, metric, group)
+        for path, options in zip(paths, categories):
+            s = _labelled(s, path, options)
+        return s
+
+    # option labels in axis order (None: numeric axis, sorted by value)
+    orders = [[n for _, n in options] if options else None for options in categories]
+    summaries = [(g, summary(g)) for g in groups]
     summaries = [(g, s) for g, s in summaries if not s.empty]
     fig = make_subplots(rows=1, cols=max(1, len(summaries)), shared_yaxes=True,
                         subplot_titles=[group_label(g) for g, _ in summaries], horizontal_spacing=0.05)
@@ -451,7 +485,8 @@ def sweep_heatmap(
     flagged = {"partial": False, "never": False}
     for col, (group, s) in enumerate(summaries, start=1):
         def grid(column: str, s: pd.DataFrame = s) -> pd.DataFrame:
-            return s.pivot(index=paths[1], columns=paths[0], values=column)
+            table = s.pivot(index=paths[1], columns=paths[0], values=column)
+            return table.reindex(index=orders[1] or table.index, columns=orders[0] or table.columns)
         mean, std, reached, runs = (grid(c) for c in ("mean", "std", "reached", "runs"))
         text = np.vectorize(lambda r, n: "" if np.isnan(n) else reached_text(metric, int(r), int(n)),
                             otypes=[object])(reached.to_numpy(float), runs.to_numpy(float))
@@ -480,7 +515,11 @@ def sweep_heatmap(
                                "<br>%{customdata}<extra></extra>"),
             ), row=1, col=col)
         fig.update_xaxes(title_text=labels[0], row=1, col=col)
+        if orders[0]:
+            fig.update_xaxes(type="category", categoryorder="array", categoryarray=orders[0], row=1, col=col)
     fig.update_yaxes(title_text=labels[1], row=1, col=1)
+    if orders[1]:
+        fig.update_yaxes(type="category", categoryorder="array", categoryarray=orders[1])
     fig.update_layout(coloraxis=dict(
         colorscale=BELIEF_SCALE, cmin=low, cmax=high,
         colorbar=dict(title=METRICS.get(metric).label, thickness=10, outlinewidth=0, tickformat=".3~g")))

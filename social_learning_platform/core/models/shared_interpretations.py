@@ -180,6 +180,7 @@ INTERPRETATION_NETWORK = Parameter(
 INTERPRETATION_SELF_WEIGHT = Parameter(
     "interpretation_self_weight", "Interpretation self-confidence", "float", 1.0, symbol="s'",
     minimum=0.0, maximum=5.0, step=0.1, section="network",
+    shown_when=("interpretation_network", (EQUAL, RANDOM)),
     hint="Weight of an agent's own interpretation, used with equal or random weights.",
     help="Unnormalised weight of an agent's own interpretation in the interpretation network, "
          "on the same scale as its interpretation weights. Used when the interpretation network "
@@ -241,7 +242,7 @@ def _tie_weight_fallback(context: Mapping[str, Any]) -> str:
 
 LOCAL_INTERPRETATION_SELF_WEIGHT = LocalParameter(
     dataclasses.replace(
-        INTERPRETATION_SELF_WEIGHT, symbol="s'_i", maximum=1000.0, hint="",
+        INTERPRETATION_SELF_WEIGHT, symbol="s'_i", maximum=1000.0, hint="", shown_when=None,
         help="Unnormalised weight this agent gives to its own interpretation in the "
              "interpretation network. Its interpretation weights and this value are divided by "
              "their total."),

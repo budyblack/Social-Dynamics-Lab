@@ -22,7 +22,7 @@ uv run pytest                     # test suite
 |---|---|
 | **Learn** | Key concepts, a library of models, and one page per model: idea, update rule (LaTeX), parameter glossary, things to try, references, guided examples. |
 | **Playground** | Pick a model or a guided example; generate a network from a topology; **edit it visually** (connect agents, paint roles, delete, edit trust weights, self-confidence and initial opinions, and give single agents or ties their own model parameters, such as a susceptibility, confidence bound, convergence parameter, signal accuracy, signal frequency or target wrong state); run automatically after every change; play opinions back on the network; inspect trajectories, opinion distribution over time, metrics, and **theory vs simulation**; **repeat a run over a range of seeds** on the same network (mean and quantile band across seeds); plot **one agent** alone by its id; save and load scenarios as JSON. |
-| **Sweep** | Vary one or two parameters over a grid and many seeds; line charts (mean ± std per agent group) or heatmaps; CSV export. |
+| **Sweep** | Vary one or two settings of the model, the network, the agents or the run, over many seeds. A numeric setting takes a range of values, and a setting with named options (topology, trust, placement of a role, initial opinions, interpretation network, ...) takes the options you tick. Line charts (mean ± std per agent group), one point per option, or heatmaps; CSV export. |
 
 ## Models
 
@@ -91,7 +91,7 @@ social_learning_platform/
 │   ├── simulation.py        # simulate() → SimulationResult
 │   ├── ensemble.py          # one scenario over a range of seeds; mean and quantiles across seeds
 │   ├── metrics.py           # consensus, disagreement, clusters, learning metrics
-│   ├── sweep.py             # parameter sweeps over grids and seeds
+│   ├── sweep.py             # sweepable settings of a scenario; sweeps over grids and seeds
 │   ├── presets.py           # guided examples
 │   ├── models/              # one module per model family, each class self-documented
 │   │                        # (shared_interpretations.py extends the social-learning family)

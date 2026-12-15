@@ -339,6 +339,23 @@ for _topology in (
     TOPOLOGIES.register(_topology)
 
 
+def topology_parameter() -> Parameter:
+    """The topology as a choice parameter (built on call, so it lists every registered topology)."""
+    return Parameter(
+        "topology", "Topology", "choice", "small_world", section="network",
+        choices=tuple((t.key, t.label) for t in TOPOLOGIES),
+        help="Family of networks the ties are drawn from. A topology takes its settings from the "
+             "scenario when it has them there, and its defaults otherwise.",
+    )
+
+
+WEIGHTING_PARAMETER = Parameter(
+    "weighting", "Trust between agents", "choice", "equal", section="network",
+    choices=tuple(WEIGHTINGS.items()), hint=WEIGHTING_HINT,
+    help=" ".join([*WEIGHTINGS.values(), WEIGHTING_NOTE]),
+)
+
+
 def trust_weights(
     ties: Sequence[tuple[int, int]], n_agents: int, weighting: str, streams: Streams,
 ) -> np.ndarray:

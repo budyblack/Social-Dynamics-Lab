@@ -15,7 +15,7 @@ import numpy as np
 
 from .network import Network, generate_network
 from .parameters import Parameter
-from .population import Population, assign_roles
+from .population import PLACEMENT_HELP, PLACEMENTS, Population, assign_roles
 from .randomness import Streams
 from .roles import REGULAR, ROLES
 
@@ -59,6 +59,16 @@ def composition_parameter(role: str) -> Parameter:
     )
 
 
+def placement_parameter(role: str) -> Parameter:
+    """Where agents of a role are placed in the network, as a sweepable choice."""
+    return Parameter(
+        role, f"Placement of {ROLES[role].label.lower()} agents", "choice", "random",
+        section="agents", choices=tuple(PLACEMENTS.items()),
+        hint="Which agents receive the role: at random, the hubs or the periphery.",
+        help=f"Which agents receive the role: at random, the hubs or the periphery. {PLACEMENT_HELP}",
+    )
+
+
 @dataclass
 class Scenario:
     model: str
@@ -92,10 +102,17 @@ class Scenario:
         return dataclasses.replace(self, **changes)
 
     def with_value(self, path: str, value: Any) -> Scenario:
-        """Copy with one value changed, addressed as ``section.key`` (see ``sweep``)."""
+        """Copy with one value changed, addressed as ``section.key`` (see ``sweep``).
+
+        On an explicit network, ``scenario.self_weight`` sets the self-confidence of every
+        agent, replacing the values set on single agents.
+        """
         section, _, key = path.partition(".")
-        if section in ("model_params", "topology_params", "composition"):
+        if section in ("model_params", "topology_params", "composition", "placement"):
             return self.replace(**{section: {**getattr(self, section), key: value}})
+        if path == "scenario.self_weight" and self.is_explicit:
+            network = dataclasses.replace(self.network, self_weights=[float(value)] * self.network.n_agents)
+            return self.replace(self_weight=value, network=network)
         if section == "scenario" and hasattr(self, key):
             return self.replace(**{key: value})
         raise KeyError(f"Cannot address scenario path '{path}'.")
