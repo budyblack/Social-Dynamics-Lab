@@ -3,7 +3,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "social_learning_lab"
+name = "social_dynamics_lab"
 version = "0.1.0"
 description = "Simulate and visualise opinion dynamics and non-Bayesian social learning models"
 readme = "README.md"
@@ -14,7 +14,7 @@ dependencies = [
     "numpy>=2.4.0",
     "pandas>=2.0",
     "streamlit>=1.54.0",
-    # Dash platform (social_learning_platform/)
+    # Dash platform (social_dynamics_platform/)
     "dash>=4.0",
     "dash-bootstrap-components>=2.0",
     "dash-cytoscape>=1.0",
@@ -22,7 +22,7 @@ dependencies = [
 ]
 
 [tool.hatch.build.targets.wheel]
-packages = ["src", "social_learning_platform"]
+packages = ["src", "social_dynamics_platform"]
 
 [dependency-groups]
 dev = [
@@ -30,5 +30,5 @@ dev = [
 ]
 
 [tool.pytest.ini_options]
-testpaths = ["social_learning_platform/tests"]
+testpaths = ["social_dynamics_platform/tests"]
 addopts = "-p no:dash"

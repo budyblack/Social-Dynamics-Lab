@@ -10,7 +10,7 @@ from .components.common import icon
 from .pages import NAVIGATION, resolve
 from .state import SESSION_STORE
 
-TITLE = "Social Learning Lab"
+TITLE = "Social Dynamics Lab"
 
 
 def _navbar() -> dbc.Navbar:

@@ -1,12 +1,12 @@
-# Social Learning Lab
+# Social Dynamics Lab
 
 An interactive [Streamlit](https://streamlit.io) app for simulating and visualizing **non-Bayesian social learning** in networks of heterogeneous agents. Agents update their beliefs from their neighbours (log-linear rule) and from sparse private signals. The population can include *informative*, *stubborn* and *dis/misinformed* agents.
 
-> **New interactive platform.** `social_learning_platform/` contains a Dash application with
+> **New interactive platform.** `social_dynamics_platform/` contains a Dash application with
 > more models, a visual network editor, model explanations, theory-vs-simulation comparisons
 > and parameter sweeps. Run it with
-> `uv sync && uv run python -m social_learning_platform`. See
-> [its README](social_learning_platform/README.md). The Streamlit app below is the original prototype.
+> `uv sync && uv run python -m social_dynamics_platform`. See
+> [its README](social_dynamics_platform/README.md). The Streamlit app below is the original prototype.
 
 ## Features
 
