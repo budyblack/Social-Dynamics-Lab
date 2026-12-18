@@ -441,15 +441,6 @@ class SharedInterpretationLearning(SocialLearningModel):
         neither case. If every other agent hears a single agent stubborn in interpretations,
         directly or through others, $A'^t$ still converges and $\ell^\ast$ is that agent's
         interpretation; with two or more, interpretations need not reach a consensus.
-
-        **Predictions in the Theory tab.** Without agents stubborn in beliefs, the tab computes $\ell^\ast$
-        and, for each wrong state, the rate $D_k = C(\theta^\ast) - C(\theta^k)$, with which the
-        log-ratio $\log\big(\mu_{i,t}(\theta^\ast)/\mu_{i,t}(\theta^k)\big)$ grows. Each agent's
-        data are weighted by its signal frequency, $C(\theta) = -\sum_i \pi_i\,p_i\,
-        D_{\mathrm{KL}}\big(f_i\,\|\,\ell^\ast(\cdot\mid\theta)\big)$, since a step without a
-        signal changes nothing. This weighting is the platform's extension, as in the log-linear
-        model. The tab also gives the rates with interpretations kept private, computed with each
-        agent's own $\ell_{i,0}$ (the paper's $C^{NS}$, Def. 7.1).
         """
     insights = (
         r"Open *Sharing interpretations can hurt*. Fifty agents form two communities that read "
@@ -464,14 +455,10 @@ class SharedInterpretationLearning(SocialLearningModel):
         r"community's accurate reading and everyone learns $\theta^\ast$. *Shared "
         r"interpretations corrupt an accurate population* swaps the two readings and reverses the "
         r"outcome (Thm. 7.12).",
-        r"The Theory tab shows the consensus interpretation $\ell^\ast$ and the rates with and "
-        r"without sharing. In the rescue example they are about $+0.16$ and $-0.14$ per step, the "
-        r"values of the paper's two-agent example. The rates depend on how much weight each "
-        r"community has in each network, not on its number of agents.",
         r"In the corruption example the small community leads the interpretation network only "
         r"through its interpretation self-confidence (600). Select agents 40 to 49 and clear it, so "
         r"that they take the scenario value 1. The small community's weight in $A'$ falls from "
-        r"about 0.9 to under 0.1, the rate against $\theta^1$ becomes about $+0.16$, and in runs of "
+        r"about 0.9 to under 0.1, and in runs of "
         r"2000 steps everyone learns $\theta^\ast$ in all of 20 seeds (this platform's "
         r"simulations). Nothing changed in the data or in the belief network.",
     )

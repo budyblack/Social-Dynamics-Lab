@@ -19,6 +19,7 @@ from ....core.roles import REGULAR, ROLES, TRAITS
 from ....core.scenario import SCENARIO_PARAMETERS, Scenario, composition_parameter
 from ...components.common import icon, panel, role_options, role_swatch
 from ...components.controls import help_line, info_button, info_id, label_row, parameter_control, symbol
+from ...components.run_status import run_status
 from ...cyto import LAYOUTS
 from ...figures import empty_figure
 from . import ids
@@ -372,7 +373,6 @@ def results_panel() -> dbc.Card:
             dcc.Graph(id=ids.DISTRIBUTION, config={"displaylogo": False}, className="result-graph"),
         ], label="Distribution", tab_id="distribution"),
         dbc.Tab(html.Div(id=ids.METRICS, className="mt-2"), label="Metrics", tab_id="metrics"),
-        dbc.Tab(html.Div(id=ids.THEORY, className="mt-2"), label="Theory", tab_id="theory"),
         dbc.Tab(html.Div([
             html.P(EXPORT_NOTE, className="param-help"),
             dbc.Button([icon("table", "me-1"), "Trajectories (CSV)"], id=ids.DOWNLOAD_HISTORY,
@@ -387,7 +387,7 @@ def results_panel() -> dbc.Card:
         html.Div(id=ids.STATUS),
         dcc.Loading(tabs, type="dot", delay_show=300),
     ]
-    return panel("Results", body, "graph-up")
+    return panel("Results", body, "graph-up", actions=run_status())
 
 
 def layout(preset: str | None = None, model: str | None = None) -> html.Div:

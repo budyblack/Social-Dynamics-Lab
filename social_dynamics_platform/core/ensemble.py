@@ -21,7 +21,7 @@ import pandas as pd
 
 from .metrics import select_agents, summarize
 from .scenario import SCENARIO_PARAMETERS, Scenario
-from .simulation import MAX_FRAMES, SimulationResult, simulate
+from .simulation import MAX_FRAMES, SimulationResult, StopCheck, never_stop, simulate
 
 MAX_SEEDS = 100
 MAX_ENSEMBLE_BYTES = 256 * 2**20  # stored trajectories of all seeds together
@@ -175,20 +175,22 @@ def run_ensemble(
     seeds: Sequence[int],
     max_frames: int = MAX_FRAMES,
     max_bytes: int = MAX_ENSEMBLE_BYTES,
+    should_stop: StopCheck = never_stop,
 ) -> Ensemble:
     """Simulate ``scenario`` once per seed, in the order given.
 
     Raises ``ValueError`` if a run fails or if keeping several runs would exceed ``max_bytes``
     (estimated from the first run, before simulating the others). A single seed is never refused.
+    ``should_stop`` cancels the whole ensemble (see ``simulate``).
     """
     seeds = [int(s) for s in seeds]
     if not seeds:
         raise ValueError("Choose at least one seed.")
-    first = simulate(scenario.replace(seed=seeds[0]), max_frames)
+    first = simulate(scenario.replace(seed=seeds[0]), max_frames, should_stop)
     estimate = _stored_bytes(first) * len(seeds)
     if len(seeds) > 1 and estimate > max_bytes:
         raise ValueError(
             f"{len(seeds)} seeds of this scenario would need about {estimate / 2**20:.0f} MB of "
             f"memory (limit {max_bytes / 2**20:.0f} MB). Use fewer seeds, agents or steps.")
-    runs = [first, *(simulate(scenario.replace(seed=s), max_frames) for s in seeds[1:])]
+    runs = [first, *(simulate(scenario.replace(seed=s), max_frames, should_stop) for s in seeds[1:])]
     return Ensemble(tuple(runs))

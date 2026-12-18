@@ -39,6 +39,15 @@ body {
 .panel { height: 100%; }
 .panel-header { display: flex; align-items: center; justify-content: space-between;
                 padding: 12px 16px 0; }
+/* Running indicator and Cancel, at the right of the Results header. It always keeps its space (the
+   negative margin stops the button from making the header taller), and appears only after a delay
+   so that quick runs do not flicker. */
+.run-status { display: flex; align-items: center; gap: 8px; margin-block: -6px; visibility: hidden; }
+.run-status.active { visibility: visible; transition: visibility 0s 0.6s; }
+.run-status-text { font-size: 0.78rem; color: var(--text-secondary); }
+.run-status .btn { font-size: 0.78rem; padding-block: 1px; white-space: nowrap;
+                   --bs-btn-color: var(--text-primary);  /* the theme's pale grey looks disabled */
+                   --bs-btn-border-color: var(--text-secondary); }
 .panel-title { font-size: 1rem; font-weight: 600; margin: 0; }
 .panel-body { padding: 12px 16px 16px; }
 .model-card .btn { white-space: nowrap; }

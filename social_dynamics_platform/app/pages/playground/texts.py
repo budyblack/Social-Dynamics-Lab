@@ -123,7 +123,7 @@ SEEDS_NOTE = [
     "Plots show the mean over seeds and a band between two quantiles of the seeds. Metrics are "
     "computed for each run and summarised the same way; a metric that is undefined in a run (for "
     "example a time never reached) is left out of the summary, and the number of runs with a "
-    "value is shown. The Distribution tab pools the agents of every run. Theory, the canvas "
+    "value is shown. The Distribution tab pools the agents of every run. The canvas "
     "colouring and the playback show the run of the first seed.",
     "Quantiles use linear interpolation between order statistics (numpy's default, type 7 in "
     "Hyndman & Fan 1996, The American Statistician 50(4), 361-365).",
@@ -135,5 +135,4 @@ INTERPRETATION_NOTE = ("ℓᵢ,ₜ(ω|θ): the probability agent i expects for s
                        "state. Dashed lines: fᵢ(ω), the probability of ω in the data agent i "
                        "observes (informed and misinformed agents), which does not depend on θ. "
                        "Signal ωₖ points at the k-th state; signals beyond the d-th point at none.")
-STATE_HELP = ("Whose belief the plots, metrics and canvas colours show. θ* is the true state. "
-              "The Theory tab always compares θ* with the wrong states.")
+STATE_HELP = "Whose belief the plots, metrics and canvas colours show. θ* is the true state."

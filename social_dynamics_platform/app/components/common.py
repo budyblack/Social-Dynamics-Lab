@@ -41,10 +41,10 @@ def compact_alert(message: Any, color: str = "danger") -> dbc.Alert:
     return dbc.Alert(message, color=color, className="small py-2 mb-0")
 
 
-def panel(title: str, body: Any, icon_name: str = "", className: str = "") -> dbc.Card:
-    """Titled card used for the main areas of every page."""
+def panel(title: str, body: Any, icon_name: str = "", className: str = "", actions: Any = None) -> dbc.Card:
+    """Titled card used for the main areas of every page; ``actions`` go at the right of its header."""
     header = html.Div(
-        html.H2([icon(icon_name, "me-2") if icon_name else None, title], className="panel-title"),
+        [html.H2([icon(icon_name, "me-2") if icon_name else None, title], className="panel-title"), actions],
         className="panel-header",
     )
     return dbc.Card([header, dbc.CardBody(body, className="panel-body")], className=f"panel {className}")

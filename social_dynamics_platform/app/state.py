@@ -29,7 +29,7 @@ class CachedRun:
 
     @property
     def result(self) -> SimulationResult:
-        """The run of the first seed, shown by views of a single run (canvas, inspector, theory)."""
+        """The run of the first seed, shown by views of a single run (canvas, inspector)."""
         return self.ensemble.reference
 
 

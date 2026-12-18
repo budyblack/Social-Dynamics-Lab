@@ -19,6 +19,7 @@ from ...core.population import role_counts
 from ...core.presets import PRESETS
 from ...core.roles import MISINFORMED, REGULAR, STUBBORN
 from ...core.scenario import Scenario
+from ...core.simulation import SimulationCancelled
 from ...core.sweep import (
     MAX_RUNS,
     SECTIONS,
@@ -32,6 +33,7 @@ from ...core.sweep import (
 )
 from .. import figures
 from ..components.common import icon, panel
+from ..components.run_status import RUNNING, cancel_check, cancelled_alert, run_status
 from ..state import SESSION_STORE
 
 PRACTICAL_RANGES = {"scenario.n_agents": (10, 100), "scenario.steps": (50, 1000),
@@ -116,7 +118,7 @@ def layout() -> html.Div:
                "outcomes depend on them rather than on one lucky run.", className="lead"),
         dbc.Row([
             dbc.Col(panel("Set-up", setup, "sliders"), lg=4),
-            dbc.Col(panel("Results", results, "graph-up"), lg=8),
+            dbc.Col(panel("Results", results, "graph-up", actions=run_status()), lg=8),
         ], className="g-3"),
     ])
 
@@ -410,6 +412,7 @@ def _failure_message(table: pd.DataFrame, paths: list[str]) -> dbc.Alert | None:
     State("sw-two", "value"),
     State("sw-seeds", "value"),
     *_axis_controls_as(State),
+    running=RUNNING,
     prevent_initial_call=True,
 )
 def execute(_, base, two, seeds, *controls):
@@ -418,7 +421,9 @@ def execute(_, base, two, seeds, *controls):
     try:
         axes = _axes(scenario, two, paths, bounds, chosen)
         groups = [ALL_UPDATING] + [r for r in MODELS.get(scenario.model).roles if r != STUBBORN]
-        table = run_sweep(scenario, axes, range(int(seeds or 1)), groups)
+        table = run_sweep(scenario, axes, range(int(seeds or 1)), groups, cancel_check())
+    except SimulationCancelled:
+        return no_update, cancelled_alert()
     except (ValueError, TypeError) as error:
         return no_update, dbc.Alert(str(error), color="danger", className="small")
     meta = {"paths": [a.path for a in axes], "labels": [a.parameter.label for a in axes],

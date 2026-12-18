@@ -28,7 +28,7 @@ from .scenario import (
     composition_parameter,
     placement_parameter,
 )
-from .simulation import simulate
+from .simulation import StopCheck, never_stop, simulate
 
 MAX_RUNS = 3000
 SWEEP_FRAMES = 200
@@ -215,11 +215,13 @@ def run_sweep(
     axes: Sequence[SweepAxis],
     seeds: Sequence[int],
     groups: Sequence[str] = (ALL_UPDATING,),
+    should_stop: StopCheck = never_stop,
 ) -> pd.DataFrame:
     """One row per (grid point, seed, group) with every applicable metric.
 
     Invalid combinations (e.g. role shares above 100%) yield NaN metrics and an
-    ``error`` message instead of aborting the sweep.
+    ``error`` message instead of aborting the sweep. ``should_stop`` cancels the
+    whole sweep (see ``simulate``).
     """
     check_axes(axes)
     grid = list(itertools.product(*(axis.values for axis in axes)))
@@ -233,7 +235,7 @@ def run_sweep(
         for seed in seeds:
             labels = {axis.path: value for axis, value in zip(axes, point)} | {"seed": int(seed)}
             try:
-                result = simulate(scenario.replace(seed=int(seed)), max_frames=SWEEP_FRAMES)
+                result = simulate(scenario.replace(seed=int(seed)), SWEEP_FRAMES, should_stop)
             except ValueError as error:
                 rows.extend(labels | {"group": g, "error": str(error)} for g in groups)
                 continue

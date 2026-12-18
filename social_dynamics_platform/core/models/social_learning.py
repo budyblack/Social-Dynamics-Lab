@@ -593,7 +593,7 @@ MIXING_DECAY = Parameter(
     hint="How fast agents discount their neighbours over time; 0 keeps the weights constant.",
     help="Agents discount their neighbours over time: at step t each neighbour's weight is "
          "multiplied by t^(−γ) and the agent's own weight absorbs the rest. 0 keeps the weights "
-         "constant, which the Theory tab needs. Under their assumptions (strongly connected "
+         "constant. Under their assumptions (strongly connected "
          "network, positive self-confidence, no stubborn or misinformed agents, at least one "
          "informed agent with informative signals), Molavi et al. (2018) prove that everyone "
          "still learns if γ < 1 (Thm. 4). If γ > 1 + 1/(network diameter), learning can fail for "
@@ -671,49 +671,15 @@ class LogLinearSocialLearning(SocialLearningModel):
         al.'s framework: a missing signal is equally likely in every state, which is why $h$ carries
         the factor $p_i$. Regular agents with self-confidence 0 are allowed here but fall outside the
         theorems, which need positive self-weights.
-        """ + ADDED_ROLES + r"""
-
-        **Predictions in the Theory tab.** With constant weights, the platform applies the recursion
-        for $\varphi$ to the two added roles. These predictions are its own derivations, not results of
-        the papers. A misinformed agent's signals come from its target $s_i$, so its $h^k_i$ is computed
-        with $\ell(\omega\mid s_i)$ in place of $\ell(\omega\mid\theta^\ast)$. It is negative for the
-        target and 0 for every other wrong state. Write $D_k = \sum_j v_j h^k_j$.
-
-        *Without stubborn agents*, assume positive self-confidence and a single group of agents that
-        listens only to itself (a strongly connected network, for instance). Then
-        $\varphi^k_{i,t}/t\to D_k$ for every agent. Everyone learns $\theta^\ast$ if and only if
-        $D_k>0$ for every wrong state. If some $D_k<0$, everyone's belief in $\theta^\ast$ goes to 0, and
-        when the most negative $D_k$ is unique the society comes to believe that state. If the smallest
-        $D_k$ is exactly 0, $\theta^\ast$ is not learned. Beliefs then settle short of certainty when no
-        agent's signals separate $\theta^\ast$ from $\theta^k$, and otherwise keep drifting at random.
-        With informed agents only, $\min_k D_k$ is the rate of Molavi et al.'s Thm. 8.
-
-        *With stubborn agents* $S$ that every other agent $U$ listens to, directly or through others
-        (so that the spectral radius $\rho(A_{UU})<1$), the log-ratios of the agents in $U$ stay
-        bounded, so nobody learns $\theta^\ast$. If no agent in $U$ receives signals, beliefs settle. If
-        signals keep arriving, beliefs keep fluctuating, and the time average of each agent's
-        log-ratio converges to
-
-        $$
-        \varphi^{k\star}_U = (I - A_{UU})^{-1}\big(A_{US}\,\varphi^k_S + h^k_U\big).
-        $$
-
-        This mirrors the model of Acemoglu et al. (2013), where agents average their opinions in random
-        pairs. There, opinions keep fluctuating as well, and their expected long-run values are set by
-        the stubborn agents' opinions (Thm. 3). The tab turns log-ratios into beliefs with
-        $\mu(\theta^\ast)=1/\big(1+\sum_k e^{-\varphi^k}\big)$. Averaging over time and this conversion do
-        not commute, so the time average of the belief itself differs slightly.
-        """
+        """ + ADDED_ROLES
     insights = (
-        r"Learning depends on where the information sits, not only on how many agents have it. The "
-        r"rates $D_k$ in the Theory tab weight each agent's information by its centrality.",
-        r"Open the *Misinformation on the hubs* preset: 3 misinformed agents on the hubs face 10 "
+        r"Learning depends on where the information sits, not only on how many agents have it. Open "
+        r"the *Misinformation on the hubs* preset: 3 misinformed agents on the hubs face 10 "
         r"informed agents on the periphery. The misinformed agents' centrality outweighs that of the "
-        r"informed ones, $D_k < 0$ for their target, and everyone's belief in $\theta^\ast$ falls "
-        r"close to 0.",
+        r"informed ones, and everyone's belief in $\theta^\ast$ falls close to 0.",
         r"Open the *Stubborn minority against informed agents* preset. The stubborn agents are heard "
         r"by everyone, so nobody learns $\theta^\ast$. Beliefs stay spread out, roughly between 0.1 "
-        r"and 0.9, and keep fluctuating. The Theory tab predicts their long-run average.",
+        r"and 0.9, and keep fluctuating.",
         r"Set the mixing decay on the *A few informed agents teach everyone* preset. After 3000 steps, "
         r"with $\gamma = 0.5$ every agent's belief in $\theta^\ast$ is above 0.99, as Thm. 4 "
         r"guarantees. With $\gamma = 1.5$ about 17 of the 30 agents are still uncertain, with beliefs "

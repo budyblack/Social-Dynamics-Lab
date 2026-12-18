@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import textwrap
 from collections.abc import Sequence
 from typing import Any
 
@@ -15,13 +16,11 @@ from ..core.ensemble import BANDS, DEFAULT_BAND, Ensemble, spread
 from ..core.metrics import ALL_UPDATING, METRICS
 from ..core.roles import ROLES
 from ..core.simulation import SimulationResult
-from ..core.theory import TheoryReport
 from .theme import (
     ACCENT,
     ALL_COLOR,
     BELIEF_SCALE,
     DENSITY_SCALE,
-    GRID,
     ROLE_COLORS,
     SURFACE,
     TEXT_MUTED,
@@ -33,18 +32,6 @@ MAX_AGENT_LINES = 150
 # Metrics that are empty (NaN) for a run in which the condition is never reached.
 TIME_METRICS = frozenset({"consensus_time", "learning_time"})
 ALL_LABEL = "All non-stubborn agents"
-_SUPERSCRIPTS = str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹")
-_SUBSCRIPTS = str.maketrans("0123456789", "₀₁₂₃₄₅₆₇₈₉")
-
-
-def state_name(k: int) -> str:
-    """θᵏ with a superscript index, matching the notation of the Learn pages."""
-    return "θ" + str(k).translate(_SUPERSCRIPTS)
-
-
-def rate_name(k: int) -> str:
-    """D_k with a subscript index, as in the Theory messages."""
-    return "D" + str(k).translate(_SUBSCRIPTS)
 
 
 def group_label(group: str) -> str:
@@ -75,6 +62,17 @@ def _note(fig: go.Figure, text: str) -> None:
     """Small explanatory line at the top of a figure, above the legend."""
     fig.update_layout(title=dict(text=text, font=dict(size=12, color=TEXT_MUTED), yref="container",
                                  y=0.985, yanchor="top"), margin=dict(t=76))
+
+
+def _legend_note(fig: go.Figure, text: str, width: int = 72) -> None:
+    """Explanatory line(s) drawn as the legend's own title, directly above the legend entries.
+
+    Plotly lays out the title and the entries as one block and grows the top margin to fit it,
+    so the note cannot collide with the legend however many rows the legend wraps onto.
+    """
+    lines = "<br>".join(textwrap.wrap(text, width, break_on_hyphens=False))
+    fig.update_layout(showlegend=True, legend=dict(title=dict(
+        text=lines, side="top", font=dict(size=12, color=TEXT_MUTED))))
 
 
 def _rgba(hex_color: str, alpha: float) -> str:
@@ -133,8 +131,8 @@ def trajectories(
                                "<br>t=%{x}<br>%{y:.3f}<extra></extra>"),
             ))
         if shown.size < len(roles):
-            _note(fig, f"Thin lines: a random sample of {shown.size} of {len(roles)} agents. "
-                       "Role means use every agent.")
+            _legend_note(fig, f"Thin lines: a random sample of {shown.size} of {len(roles)} agents. "
+                              "Role means use every agent.")
     for role, members in groups.items():
         fig.add_trace(go.Scatter(
             x=times, y=values[:, members].mean(axis=1), mode="lines", legendgroup=role,
@@ -242,16 +240,17 @@ def ensemble_trajectories(
         _spread_traces(fig, times, ensemble.agent_series(agent, index), seeds, name,
                        ROLE_COLORS[roles[agent]], band, show_lines)
         if not ensemble.is_single:
-            _note(fig, f"{name}, {seed_text(seeds)}: line = mean, band = {band_label}"
-                  + (", thin lines = each seed" if show_lines else ""))
-        fig.update_layout(showlegend=True)
+            _legend_note(fig, f"{name}, {seed_text(seeds)}: line = mean, band = {band_label}"
+                         + (", thin lines = each seed" if show_lines else ""))
+        else:
+            fig.update_layout(showlegend=True)
     else:
         for role, members in result.population.groups().items():
             _spread_traces(fig, times, ensemble.group_series(members, index), seeds,
                            f"{ROLES[role].label} (mean of {members.size})", ROLE_COLORS[role], band,
                            show_lines)
-        _note(fig, f"Role averages, {seed_text(seeds)}: line = mean over seeds, band = {band_label}"
-              + (", thin lines = each seed" if show_lines else ""))
+        _legend_note(fig, f"Role averages, {seed_text(seeds)}: line = mean over seeds, "
+                          f"band = {band_label}" + (", thin lines = each seed" if show_lines else ""))
     return _finish_trajectories(fig, current_time, result.model.observable_label_of(index))
 
 
@@ -286,100 +285,6 @@ def distribution(source: SimulationResult | Ensemble, bins: int = 40, index: int
                        + ("" if ensemble.is_single else " (all seeds)") + "<extra></extra>"),
     ))
     fig.update_layout(xaxis_title="Time step", yaxis_title=result.model.observable_label_of(index))
-    return fig
-
-
-# --------------------------------------------------------------------------- theory
-
-BELIEF_VIEW = "belief"
-
-
-def theory_views(report: TheoryReport) -> list[dict]:
-    """Choices for the Theory plot; the first one is the default."""
-    if report.regime == "steady_state":
-        return [{"label": "Belief in the true state μ(θ*)", "value": BELIEF_VIEW}] + [
-            {"label": f"Log-ratio against {state_name(k)}"
-                      + (" (lowest predicted)" if k == report.worst_state and len(report.wrong_states) > 1
-                         else ""), "value": str(k)}
-            for k in report.wrong_states
-        ]
-    ordered = [report.worst_state] + [k for k in report.wrong_states if k != report.worst_state]
-    return [{"label": f"Rate against {state_name(k)}"
-                      + (" (decides the outcome)" if k == report.worst_state and len(report.wrong_states) > 1
-                         else ""), "value": str(k)}
-            for k in ordered]
-
-
-def _diagonal(fig: go.Figure, low: float = 0.0, high: float = 1.0) -> None:
-    fig.add_trace(go.Scatter(x=[low, high], y=[low, high], mode="lines", name="Perfect agreement",
-                             line=dict(color=GRID, width=2), hoverinfo="skip"))
-
-
-def theory_comparison(
-    report: TheoryReport,
-    roles: np.ndarray,
-    node_ids: Sequence[str] | None = None,
-    view: str | None = None,
-) -> go.Figure:
-    """Predicted vs simulated outcome per (non-stubborn) agent.
-
-    ``view`` is ``"belief"`` or a wrong state ``"k"`` (see ``theory_views``); by default the
-    belief view in steady state, and the state that decides the outcome otherwise.
-    """
-    fig = go.Figure()
-    names = np.array(_ids(node_ids, len(roles)), dtype=object)[report.agents]
-    agent_roles = roles[report.agents]
-    valid = {v["value"] for v in theory_views(report)}
-    view = view if view in valid else theory_views(report)[0]["value"]
-    error = None
-    if report.regime == "steady_state" and view == BELIEF_VIEW:
-        _diagonal(fig)
-        x_label = "Predicted μᵢ(θ*)"
-        y_label = "Simulated μᵢ(θ*) from the time-averaged log-ratio"
-        xs, ys, error = report.predicted_belief, report.empirical_belief, report.belief_std
-        hover = ("Agent %{customdata[0]}<br>predicted %{x:.3f}<br>simulated %{y:.3f}"
-                 "<br>fluctuation (sd over the tail) %{customdata[1]:.3f}<extra></extra>")
-        custom = np.column_stack([names, error])
-    elif report.regime == "steady_state":
-        k = int(view)
-        xs, ys = report.predicted_phi[k], report.empirical_phi[k]
-        both = np.concatenate([xs, ys])
-        _diagonal(fig, float(both.min()), float(both.max()))
-        x_label = f"Predicted average log-ratio φᵢ* against {state_name(k)}"
-        y_label = f"Simulated average log-ratio φᵢ against {state_name(k)}"
-        hover = "Agent %{customdata[0]}<br>predicted %{x:.3f}<br>simulated %{y:.3f}<extra></extra>"
-        custom = np.column_stack([names])
-    else:
-        k = int(view)
-        order = np.argsort(report.agents)
-        xs, ys = names[order], report.empirical_phi[k][order]
-        agent_roles, names = agent_roles[order], names[order]
-        predicted = float(report.predicted_phi[k][0])
-        x_label, y_label = "Agent", f"Simulated rate φᵢ,T / T against {state_name(k)}"
-        fig.add_hline(y=predicted, line=dict(color=TEXT_MUTED, width=2, dash="solid"),
-                      annotation_text=f"Predicted rate {rate_name(k)} = {predicted:+.4f}",
-                      annotation_position="top left")
-        fig.add_hline(y=0, line=dict(color=GRID, width=1))
-        hover = "Agent %{x}<br>rate %{y:.4f}<extra></extra>"
-        custom = None
-    for role in dict.fromkeys(agent_roles):
-        mask = agent_roles == role
-        fig.add_trace(go.Scatter(
-            x=np.asarray(xs)[mask], y=np.asarray(ys)[mask], mode="markers", name=ROLES[role].label,
-            marker=dict(size=9, color=ROLE_COLORS[role], line=dict(color="white", width=2)),
-            error_y=(dict(type="data", array=np.asarray(error)[mask], thickness=1, width=0,
-                          color=_rgba(ROLE_COLORS[role], 0.45)) if error is not None else None),
-            customdata=custom[mask] if custom is not None else None,
-            hovertemplate=hover,
-        ))
-    fig.update_layout(xaxis_title=x_label, yaxis_title=y_label, hovermode="closest")
-    if error is not None:
-        _note(fig, "Bars: ±1 sd of each agent's belief over the averaging window (beliefs keep fluctuating)")
-        fig.update_xaxes(range=[-0.02, 1.02])
-        fig.update_yaxes(range=[-0.02, 1.02], scaleanchor="x")
-    if report.regime != "steady_state":
-        fig.update_xaxes(type="category", categoryorder="array", categoryarray=list(names),
-                         showticklabels=len(names) <= 40)
     return fig
 
 

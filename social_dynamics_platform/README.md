@@ -13,6 +13,7 @@ From the repository root:
 uv sync                           # or: pip install -e .
 uv run python -m social_dynamics_platform            # http://127.0.0.1:8050
 uv run python -m social_dynamics_platform --debug --port 8051   # hot reload
+uv run python -m social_dynamics_platform --quiet    # prints only the URL and errors
 uv run pytest                     # test suite
 ```
 
@@ -21,7 +22,7 @@ uv run pytest                     # test suite
 | Page | Purpose |
 |---|---|
 | **Learn** | Key concepts, a library of models, and one page per model: idea, update rule (LaTeX), parameter glossary, things to try, references, guided examples. |
-| **Playground** | Pick a model or a guided example; generate a network from a topology; **edit it visually** (connect agents, paint roles, delete, edit trust weights, self-confidence and initial opinions, and give single agents or ties their own model parameters, such as a susceptibility, confidence bound, convergence parameter, signal accuracy, signal frequency or target wrong state); run automatically after every change; play opinions back on the network; inspect trajectories, opinion distribution over time, metrics, and **theory vs simulation**; **repeat a run over a range of seeds** on the same network (mean and quantile band across seeds); plot **one agent** alone by its id; save and load scenarios as JSON. |
+| **Playground** | Pick a model or a guided example; generate a network from a topology; **edit it visually** (connect agents, paint roles, delete, edit trust weights, self-confidence and initial opinions, and give single agents or ties their own model parameters, such as a susceptibility, confidence bound, convergence parameter, signal accuracy, signal frequency or target wrong state); run automatically after every change; play opinions back on the network; inspect trajectories, opinion distribution over time and metrics; **repeat a run over a range of seeds** on the same network (mean and quantile band across seeds); plot **one agent** alone by its id; save and load scenarios as JSON. |
 | **Sweep** | Vary one or two settings of the model, the network, the agents or the run, over many seeds. A numeric setting takes a range of values, and a setting with named options (topology, trust, placement of a role, initial opinions, interpretation network, ...) takes the options you tick. Line charts (mean ± std per agent group), one point per option, or heatmaps; CSV export. |
 
 ## Models
@@ -68,7 +69,8 @@ channel's network under `effective_networks`. Stubbornness in the first channel 
 in another channel it is a *trait* (`core/roles.py`, e.g. *stubborn in interpretations*), which any role
 can hold and which has its own share and placement.
 
-**Theory module** (`core/theory/`, `log_linear.py`): for the log-linear model with a time-invariant
+**Theory module** (`core/theory/`, used by the experiments and tests, not shown in the app;
+`log_linear.py`): for the log-linear model with a time-invariant
 network, it predicts per-agent outcomes from the expected log-likelihood drift `h` (computed
 numerically from each agent's likelihoods, arrival probability and signal source):
 
@@ -80,7 +82,7 @@ numerically from each agent's likelihoods, arrival probability and signal source
 * with stubborn agents heard, directly or indirectly, by every other agent (ρ(A_UU) < 1;
   platform's own derivation, analogous to the expected stationary opinions of Acemoglu et al.,
   2013): beliefs keep fluctuating, and the time-averaged log-ratios converge to
-  `φ_U* = (I − A_UU)⁻¹ (A_US φ_S + h_U)`; the Theory tab compares `μᵢ(θ*) = 1 / (1 + Σₖ e^{−φᵢᵏ})`
+  `φ_U* = (I − A_UU)⁻¹ (A_US φ_S + h_U)`; the module compares `μᵢ(θ*) = 1 / (1 + Σₖ e^{−φᵢᵏ})`
   computed from φ* with the same function of the time-averaged simulated log-ratios.
 
 `core/theory/shared_interpretations.py` does the same for the shared-interpretations model (constant networks, no stubborn agents): it computes the consensus interpretation ℓ* (Rodríguez Farrés & Cerquides 2026, Thm. 4.4) and the rates `D_k = C(θ*) − C(θᵏ)` with and without sharing (Thm. 5.4, Def. 7.1). Weighting each agent's data by its signal frequency is the platform's extension.
@@ -112,7 +114,7 @@ social_dynamics_platform/
 │   ├── cyto.py              # Network ↔ Cytoscape elements; pure editing operations
 │   ├── figures.py           # Plotly figure builders
 │   ├── state.py             # server-side LRU cache of results
-│   ├── components/          # parameter controls, panels, legends, stat tiles
+│   ├── components/          # parameter controls, panels, legends, stat tiles, run status (Cancel)
 │   ├── pages/               # home, learn, sweep, playground/ (layout, texts, callbacks)
 │   └── assets/style.css
 └── tests/                   # engine and UI tests
@@ -143,6 +145,9 @@ Design rules:
 * Every tunable quantity is a `Parameter` declared once (label, symbol, range, plain-language
   help); the interface is generated from these declarations.
 * Results stay on the server (`app/state.py`); the browser only holds a key.
+* Long computations are cancellable: the engine asks an optional `should_stop` check before every
+  step, and the interface connects it to the **Cancel** button
+  (`app/components/run_status.py`).
 * Randomness is reproducible: the seed gives independent streams for network generation and
   dynamics. A run over seeds x..y (`core/ensemble.py`) keeps the network on the canvas fixed;
   its run for seed k is identical to a single run with seed k.
@@ -175,13 +180,14 @@ It then appears automatically in the Learn library, the Playground and the Sweep
 
 ## Scope and limits
 
-* Designed for local use by one person at a time: the result cache lives in memory. A
-  multi-user deployment would need a shared cache, e.g. Redis or Flask-Caching.
+* Designed for local use by one person at a time: the result cache lives in memory, and
+  Cancel stops every run in progress. A multi-user deployment would need a shared cache, e.g.
+  Redis or Flask-Caching, and a Cancel per user.
 * The editor is comfortable up to a few hundred agents. Very dense graphs are drawn with
   simplified, arrowless edges.
 * Simulations store at most 500 frames for plotting (200 inside sweeps), sampled every
   ⌈T/499⌉ steps plus the last step. Time metrics (time to consensus, time to learn) are
   nevertheless evaluated at every step. Runs are capped at 5,000 steps and sweeps at 3,000
   simulations.
-* A sweep runs in a single request, without a progress bar or cancel button: large sweeps
-  (near the 3,000-simulation cap) can take a few minutes.
+* A sweep runs in a single request, without a progress bar: large sweeps (near the
+  3,000-simulation cap) can take a few minutes. A cancelled sweep keeps no partial results.

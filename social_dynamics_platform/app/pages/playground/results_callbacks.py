@@ -19,10 +19,15 @@ from ....core.models.shared_interpretations import SharedInterpretationLearning
 from ....core.models.social_learning import state_label
 from ....core.roles import ROLES, STUBBORN
 from ....core.scenario import Scenario
-from ....core.simulation import SimulationResult, effective_networks, without_unused_ties
-from ....core.theory import TheoryReport, analyze
+from ....core.simulation import (
+    SimulationCancelled,
+    SimulationResult,
+    effective_networks,
+    without_unused_ties,
+)
 from ... import cyto, figures
 from ...components.common import format_number, stat_tile
+from ...components.run_status import RUNNING, cancel_check, cancelled_alert
 from ...state import RESULTS, CachedRun
 from . import ids
 from .scenario_callbacks import GENERATOR_STATE, MODEL_PLANS, PLAN_STATE, explicit_scenario
@@ -30,10 +35,6 @@ from .texts import ALL_AGENTS_LABEL
 
 INTEGER_METRICS = {"consensus_time", "learning_time", "clusters"}
 EMPTY_MESSAGE = "Run a simulation to see results."
-SUBSCRIPTS = str.maketrans("0123456789", "₀₁₂₃₄₅₆₇₈₉")
-# Components created inside the Theory tab by ``show_theory`` (not part of the static layout).
-THEORY_VIEW = ids.THEORY_VIEW
-THEORY_GRAPH = ids.THEORY_GRAPH
 
 # Everything that defines the scenario on screen: model controls, generator controls, canvas.
 SCENARIO_STATE = dict(
@@ -116,6 +117,7 @@ def scenario_on_screen(controls: dict[str, Any]) -> tuple[Scenario, list[str], d
         preset=State(ids.PRESET, "value"),
         **GENERATOR_STATE,
     ),
+    running=RUNNING,
     prevent_initial_call=True,
 )
 def run_simulation(**kw):
@@ -123,6 +125,7 @@ def run_simulation(**kw):
 
     Results never silently outlive the scenario they belong to: a failed run or an empty
     network clears them, and with automatic re-runs off an edit marks them as out of date.
+    Cancelling a run keeps them, with a message that says so.
     """
     triggered = {t["prop_id"] for t in ctx.triggered}
     explicit = f"{ids.RUN}.n_clicks" in triggered
@@ -142,8 +145,10 @@ def run_simulation(**kw):
         scenario, node_ids, positions = scenario_on_screen(kw)
         seeds = chosen_seeds(scenario, kw.get("seed_mode"), kw.get("seed_first"), kw.get("seed_last"))
         started = time.perf_counter()
-        ensemble = run_ensemble(scenario, seeds)
+        ensemble = run_ensemble(scenario, seeds, should_stop=cancel_check())
         elapsed = time.perf_counter() - started
+    except SimulationCancelled:
+        return dict(result=no_update, session=no_update, status=cancelled_alert())
     except ValueError as error:
         return dict(result=None, session=no_update, status=_alert(
             [html.Strong("This run failed: "), str(error), " The previous results were cleared."]))
@@ -458,126 +463,6 @@ def show_metrics(result, band, state):
         html.H3("By role", className="section-title small-title"),
         dbc.Table([header, rows], size="sm", hover=True, className="metrics-table"),
     ]
-
-
-REGIMES = {
-    "steady_state": ("Bounded beliefs", "secondary"),
-    "learning": ("Everyone learns the truth", "success"),
-    "mislearning": ("Society learns a wrong state", "danger"),
-    "boundary": ("Boundary case: no clear prediction", "warning"),
-}
-
-
-def theory_tiles(report: TheoryReport) -> list[html.Div]:
-    """Summary tiles of a TheoryReport; which ones depend on the regime."""
-    tiles = []
-    if report.regime == "steady_state":
-        error = np.abs(report.predicted_belief - report.empirical_belief)
-        tiles.append(stat_tile(
-            "Mean |predicted − simulated| μ(θ*) (from average log-ratios)",
-            format_number(float(np.mean(error))),
-            "Average gap over the non-stubborn agents between the predicted belief and the belief "
-            "computed from the time-averaged simulated log-ratios."))
-        tiles.append(stat_tile(
-            "Belief fluctuation", format_number(float(np.max(report.belief_std))),
-            "Largest standard deviation of an agent's μ(θ*) over the averaging window (mean "
-            f"{float(np.mean(report.belief_std)):.3f}): beliefs keep moving around the prediction."))
-    if report.spectral_radius is not None:
-        tiles.append(stat_tile(
-            "Spectral radius ρ(A_UU)", format_number(report.spectral_radius),
-            "Below 1: every agent hears a stubborn agent, directly or indirectly; beliefs "
-            "fluctuate around a steady state."))
-    for k, d in report.drift.items():
-        decides = k == report.worst_state
-        tiles.append(stat_tile(
-            f"Learning rate {figures.rate_name(k)} against {figures.state_name(k)}"
-            + (" (decides the outcome)" if decides else ""),
-            f"{d:+.4f}",
-            "Positive: the truth wins against this state. Negative: it loses."
-            + (" The smallest rate decides the regime." if decides else "")))
-    for k, d in report.benchmark_drift.items():
-        tiles.append(stat_tile(
-            f"Rate against {figures.state_name(k)} without sharing interpretations", f"{d:+.4f}",
-            "The same rate if every agent kept its initial interpretation (A' = I). A sign "
-            "different from the rate with sharing means that sharing changes what is learned."))
-    k = report.worst_state
-    if report.regime in ("learning", "mislearning") and k is not None:
-        rates, drift = report.empirical_phi[k], report.drift[k]
-        agree = int(np.sum(np.sign(rates) == np.sign(drift)))
-        tiles.append(stat_tile(
-            f"Agents whose simulated rate has the sign of {figures.rate_name(k)}",
-            f"{agree} / {rates.size}",
-            "Sign of φᵢ,T / T at the final step compared with the predicted rate."))
-    return tiles
-
-
-def consensus_table(consensus: np.ndarray) -> list:
-    """Consensus interpretation ℓ*(ω|θ): one row per state, one column per signal."""
-    states, signals = consensus.shape
-    header = html.Thead(html.Tr([html.Th("ℓ*(ω | θ)")]
-                                + [html.Th(f"ω{str(j + 1).translate(SUBSCRIPTS)}") for j in range(signals)]))
-    rows = html.Tbody([
-        html.Tr([html.Td(state_label(k))] + [html.Td(f"{consensus[k, j]:.3f}") for j in range(signals)])
-        for k in range(states)
-    ])
-    return [
-        html.H3("Consensus interpretation", className="section-title small-title"),
-        html.P("What every agent ends up expecting under each state: the probability of each "
-               "signal. Signal ω₁ points at θ*, ω₂ at θ¹, and so on. Signals beyond the d-th point "
-               "at no state.", className="param-help"),
-        dbc.Table([header, rows], size="sm", hover=True, className="metrics-table"),
-    ]
-
-
-@callback(Output(ids.THEORY, "children"), Input(ids.RESULT, "data"))
-def show_theory(result):
-    run = RESULTS.get(result)
-    if run is None:
-        return _missing()
-    report = analyze(run.result)
-    # Theory compares the prediction with one run; with several seeds, say which one.
-    which = (None if run.ensemble.is_single else html.P(
-        f"Simulated values below are from one run: seed {run.ensemble.seeds[0]}, the first of the "
-        "range.", className="param-help fst-italic"))
-    if not report.applicable:
-        return [which, dbc.Alert([html.Strong("No prediction for this run. "), report.message],
-                                 color="light", className="small")]
-    title, color = REGIMES[report.regime]
-    if report.regime == "mislearning" and report.worst_state is not None:
-        title += f" ({figures.state_name(report.worst_state)})"
-    views = figures.theory_views(report)
-    selector = (html.Div([
-        html.Span("Plot: ", className="param-label me-2"),
-        dbc.RadioItems(id=THEORY_VIEW, options=views, value=views[0]["value"], inline=True,
-                       className="small d-inline-block"),
-    ], className="mt-2") if len(views) > 1 else None)
-    return [
-        which,
-        dbc.Badge(title, color=color, className="mb-2 regime-badge"),
-        html.P(report.message, className="param-help"),
-        html.Div(theory_tiles(report), className="stat-grid"),
-        *(consensus_table(report.consensus) if report.consensus is not None else []),
-        selector,
-        dcc.Graph(id=THEORY_GRAPH,
-                  figure=figures.theory_comparison(report, run.result.roles, run.node_ids, views[0]["value"]),
-                  config={"displaylogo": False}, className="result-graph"),
-    ]
-
-
-@callback(
-    Output(THEORY_GRAPH, "figure"),
-    Input(THEORY_VIEW, "value"),
-    State(ids.RESULT, "data"),
-    prevent_initial_call=True,
-)
-def switch_theory_view(view, result):
-    run = RESULTS.get(result)
-    if run is None:
-        raise PreventUpdate
-    report = analyze(run.result)
-    if not report.applicable:
-        raise PreventUpdate
-    return figures.theory_comparison(report, run.result.roles, run.node_ids, view)
 
 
 @callback(

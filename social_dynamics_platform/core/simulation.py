@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import cached_property
 
@@ -17,6 +18,18 @@ from .scenario import MAX_STEPS, Scenario, build_population
 MAX_FRAMES = 500
 
 ALL_UPDATING = "all"
+
+StopCheck = Callable[[], bool]
+"""Asked before every step of a run; the run is cancelled as soon as it returns True."""
+
+
+class SimulationCancelled(Exception):
+    """A run was stopped by its ``should_stop`` check (not an error of the scenario)."""
+
+
+def never_stop() -> bool:
+    """Default ``should_stop`` check: the run always finishes."""
+    return False
 
 
 @dataclass(frozen=True)
@@ -141,12 +154,18 @@ def without_unused_ties(scenario: Scenario) -> Scenario:
         tie_params={tie: values for tie, values in scenario.tie_params.items() if tie in used})
 
 
-def simulate(scenario: Scenario, max_frames: int = MAX_FRAMES) -> SimulationResult:
+def simulate(
+    scenario: Scenario,
+    max_frames: int = MAX_FRAMES,
+    should_stop: StopCheck = never_stop,
+) -> SimulationResult:
     """Simulate ``scenario``, storing at most ``max_frames`` full frames.
 
     Frames are taken every ``ceil(T / (max_frames - 1))`` steps plus the final
     step; per-group summaries (``step_stats``) are taken at every step, so the
     metrics do not depend on ``max_frames``.
+
+    Raises ``SimulationCancelled`` if ``should_stop()`` returns True before a step.
     """
     steps = int(scenario.steps)
     if not 1 <= steps <= MAX_STEPS:
@@ -161,6 +180,8 @@ def simulate(scenario: Scenario, max_frames: int = MAX_FRAMES) -> SimulationResu
     stride = max(1, math.ceil(steps / max(1, max_frames - 1)))
     times, frames = [0], [state.copy()]
     for t in range(1, steps + 1):
+        if should_stop():
+            raise SimulationCancelled
         state = model.step(state, t)
         recorder.add(model.observables(state))
         if t % stride == 0 or t == steps:
